@@ -44,7 +44,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+curation = [
+    "cryptography>=42.0.0",  # Ed25519 signing in kv_cartridge.curation
+]
 dev = [
+    "cryptography>=42.0.0",
     "pytest>=7.0.0",
     "black>=23.0.0",
     "ruff>=0.1.0",
@@ -57,6 +61,10 @@ cartridge = "kv_cartridge.cli:main"
 Homepage = "https://github.com/continuous-learning/kv-cartridge"
 Repository = "https://github.com/continuous-learning/kv-cartridge"
 Documentation = "https://github.com/continuous-learning/kv-cartridge#readme"
+
+[tool.pytest.ini_options]
+markers = ["gpu: needs a CUDA GPU and a real HF model (run with -m gpu)"]
+addopts = "-m 'not gpu'"
 
 [tool.setuptools.packages.find]
 where = ["."]
