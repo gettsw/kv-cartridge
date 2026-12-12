@@ -47,8 +47,17 @@ dependencies = [
 curation = [
     "cryptography>=42.0.0",  # Ed25519 signing in kv_cartridge.curation
 ]
+proxy = [  # kv_cartridge.proxy: OpenAI-compatible operator proxy
+    "cryptography>=42.0.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+]
 dev = [
     "cryptography>=42.0.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
     "pytest>=7.0.0",
     "black>=23.0.0",
     "ruff>=0.1.0",

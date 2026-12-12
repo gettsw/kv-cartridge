@@ -500,13 +500,18 @@ class CartridgeRuntime:
     @torch.no_grad()
     def generate_stream(
         self,
-        user_message: str,
+        user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
     ) -> Generator[str, None, None]:
-        """Streams autoregressive tokens from the model with active cartridges mounted."""
+        """Streams autoregressive tokens from the model with active cartridges mounted.
+
+        `user_message` is one user turn, or a full chat `messages` list (system/user/assistant turns);
+        cartridges are spliced after the last turn, right before the assistant generation prompt.
+        """
         tok = self.tokenizer
         model = self.model
+        messages = [{"role": "user", "content": user_message}] if isinstance(user_message, str) else user_message
 
         stops = set(
             model.generation_config.eos_token_id
@@ -516,7 +521,7 @@ class CartridgeRuntime:
 
         if not self.active_cartridges:
             prompt_text = tok.apply_chat_template(
-                [{"role": "user", "content": user_message}],
+                messages,
                 tokenize=False,
                 add_generation_prompt=True,
             )
@@ -527,7 +532,7 @@ class CartridgeRuntime:
             curr_pos = enc.input_ids.shape[1]
         else:
             prefix_text = tok.apply_chat_template(
-                [{"role": "user", "content": user_message}],
+                messages,
                 tokenize=False,
                 add_generation_prompt=False,
             )
@@ -594,7 +599,7 @@ class CartridgeRuntime:
 
     def generate(
         self,
-        user_message: str,
+        user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
     ) -> str:
