@@ -45,7 +45,7 @@ def main() -> None:
     store = CurationStore(data / "curation.db")
     pub = load_or_create_signing_key(data / "operator_ed25519.key").public_key()
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16).to("cuda").eval()  # as the proxy
+    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16, device_map="cuda").eval()  # as proxy
     rt = CartridgeRuntime(model, tok, device="cuda")
     sync = torch.cuda.synchronize
 

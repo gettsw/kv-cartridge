@@ -375,7 +375,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         from kv_cartridge.engine import CartridgeCompiler, CartridgeRuntime
 
         tok = AutoTokenizer.from_pretrained(args.local_model)
-        model = AutoModelForCausalLM.from_pretrained(args.local_model, dtype=torch.bfloat16).to(args.device).eval()
+        # device_map loads weights straight onto the device (a 32B model would otherwise need ~65 GB of host RAM).
+        model = AutoModelForCausalLM.from_pretrained(args.local_model, dtype=torch.bfloat16,
+                                                     device_map=args.device).eval()
         runtime = CartridgeRuntime(model, tok, device=args.device)
         compiler = CartridgeCompiler(model, tok, device=args.device)
     upstream = httpx.AsyncClient(base_url=args.upstream, timeout=600) if args.upstream else None
