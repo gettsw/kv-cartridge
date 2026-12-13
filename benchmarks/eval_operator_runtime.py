@@ -213,7 +213,8 @@ class Eval:
         return self.sql(f"SELECT sum(seq_len) FROM cartridge_manifest WHERE id IN ({','.join('?' * len(ids))})",
                         *ids)[0][0] or 0
 
-    def chat(self, gate: str, arm: str, scope: str, user: str, system=None, max_tokens=None, **extra) -> dict:
+    def chat(self, gate: str, arm: str, scope: str, user: str, system=None, max_tokens=None, headers=None,
+             **extra) -> dict:
         msgs = [{"role": "user", "content": user}]
         if system:
             msgs = self.inject_rules(msgs, [self.canonicalize(r) for r in system])
@@ -222,7 +223,8 @@ class Eval:
         body = {"model": self.model, "messages": msgs, "stream": True, "temperature": 0,
                 "max_tokens": max_tokens or self.args.max_tokens}
         parts, ttft, t0 = [], None, time.perf_counter()
-        with self.http.stream("POST", "/chat/completions", json=body, headers={"X-KV-Scope": scope}) as r:
+        with self.http.stream("POST", "/chat/completions", json=body,
+                              headers={"X-KV-Scope": scope, **(headers or {})}) as r:
             status, mounted = r.status_code, r.headers.get("x-kv-mounted", "")
             if status == 200:
                 for line in r.iter_lines():

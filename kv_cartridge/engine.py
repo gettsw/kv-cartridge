@@ -498,18 +498,74 @@ class CartridgeRuntime:
 
         return spliced
 
+    def prefix_cache(self, head_ids: Optional[torch.Tensor] = None) -> DynamicCache:
+        """Fresh DynamicCache holding [head | C_1 | C_2 | ...] (prefix layouts).
+
+        `head_ids` are fixed live tokens placed before the cartridges (e.g. "<|im_start|>system\\n"); their KV is
+        computed once. Without them the cartridges start at position 0 ("prefix0"), which loses the attention sink.
+        The head KV and the rotated cartridge keys are kept per (mounted set, head); each call returns clones so
+        generation can never write into the kept tensors.
+        """
+        carts = list(self.active_cartridges)
+        head = tuple(head_ids[0].tolist()) if head_ids is not None else ()
+        sig = ([id(c) for c in carts], head)
+        if sig != getattr(self, "_prefix_sig", None):
+            dt = getattr(self.model, "dtype", None)
+            head_kv = self.model(input_ids=head_ids.to(self.device), use_cache=True).past_key_values if head else None
+            layers = []
+            for l in range(len(carts[0].k_raw)):
+                ks = [head_kv.layers[l].keys] if head_kv is not None else []
+                vs = [head_kv.layers[l].values] if head_kv is not None else []
+                offset = len(head)
+                for c in carts:
+                    ks.append(self.deferred_rope(c.k_raw[l].to(device=self.device, dtype=dt), offset))
+                    vs.append(c.v_slice[l].to(device=self.device, dtype=dt))
+                    offset += c.metadata.virtual_token_length
+                layers.append((torch.cat(ks, dim=2), torch.cat(vs, dim=2)))
+            self._prefix_sig, self._prefix_kv, self._prefix_src = sig, layers, carts
+        cache = DynamicCache()
+        for l, (k, v) in enumerate(self._prefix_kv):
+            cache.update(k.clone(), v.clone(), l)
+        return cache
+
+    _MARK = "kvc-cartridge"
+
+    def system_slot(self, messages: List[Dict[str, str]]) -> Tuple[str, str]:
+        """Split the rendered chat at the start of the system message's content: (head, tail).
+
+        The cartridge goes between them, i.e. where the rules of a system prompt would sit. An existing system
+        message keeps its text after the cartridge; otherwise the system message holds only the cartridge (as
+        in text mode, this replaces a template's default system prompt).
+        """
+        msgs = [dict(m) for m in messages]
+        if msgs and msgs[0].get("role") == "system":
+            msgs[0]["content"] = self._MARK + msgs[0]["content"]
+        else:
+            msgs.insert(0, {"role": "system", "content": self._MARK})
+        text = self.tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        head, tail = text.split(self._MARK, 1)
+        return head, tail
+
     @torch.no_grad()
     def generate_stream(
         self,
         user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
+        layout: str = "suffix",
     ) -> Generator[str, None, None]:
         """Streams autoregressive tokens from the model with active cartridges mounted.
 
-        `user_message` is one user turn, or a full chat `messages` list (system/user/assistant turns);
-        cartridges are spliced after the last turn, right before the assistant generation prompt.
+        `user_message` is one user turn, or a full chat `messages` list (system/user/assistant turns).
+        layout="suffix" (v0.2): cartridges are spliced after the last turn, right before the assistant generation
+        prompt (prompt pass -> deferred-RoPE splice -> closing-token pass).
+        layout="prefix" (v0.3): cartridges sit in the system-message slot, after the fixed head tokens
+        ("<|im_start|>system\\n"); head KV and rotated cartridge keys are computed once, and the rest of the chat runs
+        in ONE forward pass.
+        layout="prefix0": cartridges at positions [0, L) before the whole chat (no attention-sink token; ablation).
         """
+        if layout not in ("suffix", "prefix", "prefix0"):
+            raise ValueError(f"layout must be 'suffix', 'prefix' or 'prefix0', got {layout!r}")
         tok = self.tokenizer
         model = self.model
         messages = [{"role": "user", "content": user_message}] if isinstance(user_message, str) else user_message
@@ -531,6 +587,27 @@ class CartridgeRuntime:
             gen_cache = out.past_key_values
             next_token = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
             curr_pos = enc.input_ids.shape[1]
+        elif layout in ("prefix", "prefix0"):
+            if layout == "prefix":
+                head, tail = self.system_slot(messages)
+                head_ids = tok(head, return_tensors="pt", add_special_tokens=False).input_ids
+            else:
+                tail = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+                head_ids = None
+            enc = tok(tail, return_tensors="pt", add_special_tokens=False).to(self.device)
+            cache = self.prefix_cache(head_ids)
+            start = cache.get_seq_length()
+            n = enc.input_ids.shape[1]
+            out = model(
+                input_ids=enc.input_ids,
+                position_ids=torch.arange(start, start + n, device=self.device).unsqueeze(0),
+                attention_mask=torch.ones((1, start + n), device=self.device),
+                past_key_values=cache,
+                use_cache=True,
+            )
+            gen_cache = out.past_key_values
+            next_token = out.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            curr_pos = start + n
         else:
             prefix_text = tok.apply_chat_template(
                 messages,
@@ -605,4 +682,4 @@ class CartridgeRuntime:
         temperature: float = 0.0,
     ) -> str:
         """Executes synchronous text generation with mounted cartridges."""
-        return "".join(self.generate_stream(user_message, max_new_tokens, temperature))
+        return "".join(self.generate_stream(user_message, max_new_tokens, temperature))  # suffix layout

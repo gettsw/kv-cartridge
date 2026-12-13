@@ -1,0 +1,156 @@
+{
+  "latency": {
+    "sha256": {
+      "7B": {
+        "median_ms": 3.7112160061951727,
+        "p99_ms": 5.877374002011493,
+        "mount_ms": 4.067256988491863
+      },
+      "14B": {
+        "median_ms": 13.139796501491219,
+        "p99_ms": 16.562606004299596,
+        "mount_ms": 14.014277985552326
+      },
+      "32B": {
+        "median_ms": 17.57258950965479,
+        "p99_ms": 22.272857022471726,
+        "mount_ms": 17.338058998575434
+      }
+    },
+    "blake3": {
+      "7B": {
+        "median_ms": 7.7011865068925545,
+        "p99_ms": 9.344707999844104,
+        "mount_ms": 8.142011996824294
+      },
+      "14B": {
+        "median_ms": 8.079139006440528,
+        "p99_ms": 11.242351989494637,
+        "mount_ms": 10.500598989892751
+      },
+      "32B": {
+        "median_ms": 6.449653490562923,
+        "p99_ms": 8.537582005374134,
+        "mount_ms": 7.010692002950236
+      }
+    },
+    "stat_inotify": {
+      "7B": {
+        "median_ms": 0.0019479921320453286,
+        "p99_ms": 0.006130983820185065,
+        "mount_ms": 7.434579019900411
+      },
+      "14B": {
+        "median_ms": 0.00460700539406389,
+        "p99_ms": 0.008041999535635114,
+        "mount_ms": 10.553358006291091
+      },
+      "32B": {
+        "median_ms": 0.0018154969438910484,
+        "p99_ms": 0.009159994078800082,
+        "mount_ms": 7.89707200601697
+      }
+    },
+    "stat_inotify+ctime": {
+      "7B": {
+        "median_ms": 0.00192249717656523,
+        "p99_ms": 0.005362002411857247,
+        "mount_ms": 7.504579989472404
+      },
+      "14B": {
+        "median_ms": 0.001720996806398034,
+        "p99_ms": 0.004978006472811103,
+        "mount_ms": 9.34737001080066
+      },
+      "32B": {
+        "median_ms": 0.001954002073034644,
+        "p99_ms": 0.004569999873638153,
+        "mount_ms": 8.744174003368244
+      }
+    },
+    "memfd": {
+      "7B": {
+        "median_ms": 0.0010575022315606475,
+        "p99_ms": 0.005231995601207018,
+        "mount_ms": 6.2139719957485795
+      },
+      "14B": {
+        "median_ms": 0.0010240182746201754,
+        "p99_ms": 0.006540009053424001,
+        "mount_ms": 37.57890500128269
+      },
+      "32B": {
+        "median_ms": 0.001043008523993194,
+        "p99_ms": 0.010438001481816173,
+        "mount_ms": 46.031150995986536
+      }
+    },
+    "memfd+ctime": {
+      "7B": {
+        "median_ms": 0.0011204974725842476,
+        "p99_ms": 0.003736990038305521,
+        "mount_ms": 6.412334012566134
+      },
+      "14B": {
+        "median_ms": 0.0011204974725842476,
+        "p99_ms": 0.003441993612796068,
+        "mount_ms": 27.250150975305587
+      },
+      "32B": {
+        "median_ms": 0.0010464864317327738,
+        "p99_ms": 0.006921996828168631,
+        "mount_ms": 51.62936000851914
+      }
+    }
+  },
+  "faults": {
+    "sha256": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "503",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    },
+    "blake3": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "503",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    },
+    "stat_inotify": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "503",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    },
+    "stat_inotify+ctime": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "503",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    },
+    "memfd": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "MISSED (served 200)",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    },
+    "memfd+ctime": {
+      "1 in-place flip": "503",
+      "2 flip + mtime restored": "503",
+      "3a truncate": "503",
+      "3b delete": "503",
+      "5 mmap(MAP_SHARED) flip": "503",
+      "4 valid os.replace": "200, new bytes"
+    }
+  }
+}

@@ -100,7 +100,8 @@ class Operator:
     def __init__(self, data_dir: Path, default_scope: str = "global", config: Optional[CurationConfig] = None,
                  runtime=None, compiler=None, upstream: Optional[httpx.AsyncClient] = None,
                  local_name: str = "local", signing_key=None, vram_cache_size: int = 16,
-                 distiller_mode: str = "llm", promotion_mode: str = "manual", debug_timing: bool = False):
+                 distiller_mode: str = "llm", promotion_mode: str = "manual", debug_timing: bool = False,
+                 layout: str = "suffix"):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "curation.db"
@@ -119,7 +120,14 @@ class Operator:
                                              self.public_key, self.config.require_signature)
         self.consolidator = Consolidator(self, distiller_mode, promotion_mode)
         self.debug_timing = debug_timing
+        self.layout = self.validate_layout(layout)
         self.last_activity_ts: Dict[str, float] = {}
+
+    @staticmethod
+    def validate_layout(layout: str) -> str:
+        if layout not in ("suffix", "prefix", "prefix0"):
+            raise ValueError(f"X-KV-Layout must be 'suffix', 'prefix' or 'prefix0', got {layout!r}")
+        return layout
 
     @property
     def store(self) -> CurationStore:
@@ -233,6 +241,11 @@ def create_app(op: Operator, consolidation_mode: str = "manual", idle_timeout_se
             chat_msgs = [{"role": m["role"], "content": _text(m.get("content"))} for m in messages]
             max_new = int(body.get("max_tokens") or body.get("max_completion_tokens") or 512)
             carts = [c for _, c in mounted]
+            try:
+                layout = op.validate_layout(request.headers.get("x-kv-layout", op.layout))
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            headers["x-kv-layout"] = layout
 
             def generate() -> Iterator[str]:
                 with op.model_lock:
@@ -241,7 +254,8 @@ def create_app(op: Operator, consolidation_mode: str = "manual", idle_timeout_se
                     if carts:
                         op.runtime.mount_multiple(carts)
                     try:
-                        for i, delta in enumerate(op.runtime.generate_stream(chat_msgs, max_new_tokens=max_new)):
+                        for i, delta in enumerate(op.runtime.generate_stream(chat_msgs, max_new_tokens=max_new,
+                                                                             layout=layout)):
                             if i == 0:
                                 timing["forward_ms"] = (time.perf_counter() - t0) * 1000
                                 log.debug("timing %s %s", scope, _timing_header(timing))
@@ -364,6 +378,9 @@ def main(argv: Optional[List[str]] = None) -> None:
                     help="manual: stage for operator approval; auto: promote + compact during consolidation")
     ap.add_argument("--distiller-mode", choices=("llm", "keyword"), default="llm")
     ap.add_argument("--debug-timing", action="store_true", help="add an X-KV-Timing header (ms per segment)")
+    ap.add_argument("--layout", choices=("suffix", "prefix", "prefix0"), default="suffix",
+                    help="where cartridges sit: suffix (v0.2, after the last turn, 2 passes), prefix (system-message "
+                         "slot, 1 pass) or prefix0 (position 0, ablation); per request: X-KV-Layout header")
     ap.add_argument("--disable-mmap", action="store_true",
                     help="read weight shards into RAM instead of mmap (uses host RAM ~= model size)")
     args = ap.parse_args(argv)
@@ -386,7 +403,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     op = Operator(Path(args.data_dir), args.scope, runtime=runtime, compiler=compiler, upstream=upstream,
                   local_name=(args.local_model or "local").split("/")[-1], vram_cache_size=args.vram_cache_size,
                   distiller_mode=args.distiller_mode, promotion_mode=args.promotion_mode,
-                  debug_timing=args.debug_timing)
+                  debug_timing=args.debug_timing, layout=args.layout)
 
     import uvicorn
 
