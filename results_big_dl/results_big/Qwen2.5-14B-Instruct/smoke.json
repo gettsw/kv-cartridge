@@ -1,0 +1,62 @@
+{
+  "pass": true,
+  "checks": {
+    "teach_turns_200": true,
+    "staged_bullets_rule": true,
+    "staged_emojis_rule": true,
+    "no_rule_from_plain_question": true,
+    "one_active_signed_cartridge": true,
+    "cartridge_chat_200": true,
+    "tamper_503": true,
+    "restore_200": true
+  },
+  "model": "cartridge:Qwen2.5-14B-Instruct",
+  "consolidate": {
+    "scopes_processed": [
+      "project:e2e-smoke"
+    ],
+    "rules_staged": 2,
+    "rules_promoted": 0,
+    "compacted": false,
+    "results": [
+      {
+        "scope": "project:e2e-smoke",
+        "turns": 4,
+        "rules_staged": 2,
+        "rules_promoted": 0,
+        "compacted": false
+      }
+    ]
+  },
+  "staged": [
+    "Always answer in exactly three bullet points",
+    "Never use emojis in your answers"
+  ],
+  "approve": [
+    {
+      "scope": "project:e2e-smoke",
+      "rules_promoted": 1,
+      "compacted": false
+    },
+    {
+      "scope": "project:e2e-smoke",
+      "rules_promoted": 1,
+      "compacted": true
+    }
+  ],
+  "active": [
+    {
+      "cartridge_id": "cdc98cde-9bcc-4c46-b413-5bc571a9f7f0",
+      "scope": "project:e2e-smoke",
+      "state": "ACTIVE",
+      "payload_sha256": "27f1e181dd0a262516f3cdde7d4016e55b6bc90d9f49c46ab65820f82ea47742",
+      "kv_tokens": 14,
+      "signed": true,
+      "rules": [
+        "Always answer in exactly three bullet points",
+        "Never use emojis in your answers"
+      ]
+    }
+  ],
+  "cartridge_reply": "- Apple\n- It is widely cultivated and consumed globally\n- Known for its sweet taste and nutritional benefits"
+}

@@ -1,0 +1,62 @@
+{
+  "pass": true,
+  "checks": {
+    "teach_turns_200": true,
+    "staged_bullets_rule": true,
+    "staged_emojis_rule": true,
+    "no_rule_from_plain_question": true,
+    "one_active_signed_cartridge": true,
+    "cartridge_chat_200": true,
+    "tamper_503": true,
+    "restore_200": true
+  },
+  "model": "cartridge:Qwen2.5-32B-Instruct",
+  "consolidate": {
+    "scopes_processed": [
+      "project:e2e-smoke"
+    ],
+    "rules_staged": 2,
+    "rules_promoted": 0,
+    "compacted": false,
+    "results": [
+      {
+        "scope": "project:e2e-smoke",
+        "turns": 4,
+        "rules_staged": 2,
+        "rules_promoted": 0,
+        "compacted": false
+      }
+    ]
+  },
+  "staged": [
+    "Always answer in exactly three bullet points",
+    "Never use emojis in your answers"
+  ],
+  "approve": [
+    {
+      "scope": "project:e2e-smoke",
+      "rules_promoted": 1,
+      "compacted": false
+    },
+    {
+      "scope": "project:e2e-smoke",
+      "rules_promoted": 1,
+      "compacted": true
+    }
+  ],
+  "active": [
+    {
+      "cartridge_id": "2b3e791f-49d8-4e2f-93b3-8c0bbe36230c",
+      "scope": "project:e2e-smoke",
+      "state": "ACTIVE",
+      "payload_sha256": "8973d4a82b9f97a7fd1ac3f56c61785f6ac8573090446f48187a4468b21ddb01",
+      "kv_tokens": 14,
+      "signed": true,
+      "rules": [
+        "Always answer in exactly three bullet points",
+        "Never use emojis in your answers"
+      ]
+    }
+  ],
+  "cartridge_reply": "- Apple\n- Banana\n- Cherry"
+}
