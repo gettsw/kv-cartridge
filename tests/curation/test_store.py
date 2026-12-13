@@ -1,4 +1,4 @@
-﻿"""Foundation checks: staging upsert, scope isolation, artifact build/verify/commit, rollback."""
+"""Foundation checks: staging upsert, scope isolation, artifact build/verify/commit, rollback."""
 
 import pytest
 

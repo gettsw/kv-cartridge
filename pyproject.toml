@@ -1,4 +1,4 @@
-﻿[build-system]
+[build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
@@ -67,9 +67,9 @@ dev = [
 cartridge = "kv_cartridge.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/continuous-learning/kv-cartridge"
-Repository = "https://github.com/continuous-learning/kv-cartridge"
-Documentation = "https://github.com/continuous-learning/kv-cartridge#readme"
+Homepage = "https://github.com/gettsw/kv-cartridge"
+Repository = "https://github.com/gettsw/kv-cartridge"
+Documentation = "https://github.com/gettsw/kv-cartridge#readme"
 
 [tool.pytest.ini_options]
 markers = ["gpu: needs a CUDA GPU and a real HF model (run with -m gpu)"]

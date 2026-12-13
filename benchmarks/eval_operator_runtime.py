@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """Operator-runtime eval (Gates 1-4) against a running kv_cartridge proxy.
 
 1. Start the proxy on a clean data dir:

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 """Re-grade eval_operator_runtime.py results.jsonl files: strict (pre-registered) and lenient scores side by side.
 
 No requests are sent. Rules and prompts are unchanged; only the grading is split into its parts.

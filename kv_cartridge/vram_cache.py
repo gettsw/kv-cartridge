@@ -1,4 +1,4 @@
-﻿"""SHA-256-guarded LRU cache of verified, on-device cartridges (the proxy's hot-path mount)."""
+"""SHA-256-guarded LRU cache of verified, on-device cartridges (the proxy's hot-path mount)."""
 
 from __future__ import annotations
 
