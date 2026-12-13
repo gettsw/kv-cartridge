@@ -46,18 +46,15 @@ echo "Commit: $(cat COMMIT.txt 2>/dev/null || echo unknown)"
 # CPU suite on the cluster's stack; a failure is logged but must not waste the GPU allocation
 python -m pytest tests -q -p no:cacheprovider > pytest.log 2>&1 && tail -1 pytest.log || { echo "TESTS FAILED:"; tail -5 pytest.log; }
 
-# 32B failed twice with "unable to mmap ... Cannot allocate memory" while 7B/14B loaded; log the node's limits.
-echo "mem: overcommit=$(cat /proc/sys/vm/overcommit_memory) ratio=$(cat /proc/sys/vm/overcommit_ratio)" \
-     "max_map_count=$(cat /proc/sys/vm/max_map_count) ulimit_v=$(ulimit -v)" \
-     "$(grep -E 'MemTotal|CommitLimit|Committed_AS' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
-LOCAL_DIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/kvc_${SLURM_JOB_ID:-0}"
-mkdir -p "$LOCAL_DIR"; echo "local disk: $(df -h "$LOCAL_DIR" | tail -1)"
+# Weights are read into RAM, not mmapped: transformers keeps every shard mapped until the model is built, and on
+# JARVIS's GPFS that failed for 32B ("unable to mmap ... Cannot allocate memory" on the 17th shard, ~59 GB mapped)
+# on nodes with 1.5 TB RAM and no commit/ulimit pressure. Costs host RAM ~= model size (fits --mem=200G).
+echo "mem: overcommit=$(cat /proc/sys/vm/overcommit_memory) MemTotal=$(grep MemTotal /proc/meminfo | tr -s ' ' | cut -d' ' -f2)kB"
 
 PROXY_PID=""
-LOAD=""   # what the proxy/profiler load for the current model: the HF id, or a node-local copy after an mmap failure
-start_proxy_once() {  # $1 data dir, $2 model, rest = extra proxy flags
-    local dir="$1" model="$2"; shift 2
-    python -m kv_cartridge.proxy --data-dir "$dir" --local-model "$model" --device cuda --port "$PORT" "$@" \
+start_proxy() {  # $1 data dir, rest = extra proxy flags; model is $M
+    local dir="$1"; shift
+    python -m kv_cartridge.proxy --data-dir "$dir" --local-model "$M" --device cuda --port "$PORT" --disable-mmap "$@" \
         > "$dir.proxy.log" 2>&1 &
     PROXY_PID=$!
     for _ in $(seq 1 720); do  # first start downloads the weights (32B ~ 65 GB)
@@ -67,22 +64,11 @@ start_proxy_once() {  # $1 data dir, $2 model, rest = extra proxy flags
     done
     echo "proxy not ready after 60 min"; return 1
 }
-start_proxy() {  # retries once from a node-local copy if mmap on the shared filesystem fails
-    local dir="$1"; shift
-    start_proxy_once "$dir" "$LOAD" "$@" && return 0
-    grep -q "unable to mmap" "$dir.proxy.log" && [ "$LOAD" = "$M" ] || return 1
-    local snap; snap=$(ls -d "$HOME/.cache/huggingface/hub/models--${M//\//--}/snapshots/"* | head -1)
-    local need=$(( $(du -sLk "$snap" | cut -f1) / 1024 / 1024 + 5 )) have=$(( $(df -k --output=avail "$LOCAL_DIR" | tail -1) / 1024 / 1024 ))
-    echo "mmap failed on shared FS; copying $M to $LOCAL_DIR (${need} GB needed, ${have} GB free)"
-    [ "$have" -ge "$need" ] || { echo "not enough local disk"; return 1; }
-    cp -rL "$snap" "$LOCAL_DIR/$TAG" && LOAD="$LOCAL_DIR/$TAG"
-    start_proxy_once "$dir" "$LOAD" "$@"
-}
 stop_proxy() { [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null; wait "$PROXY_PID" 2>/dev/null || true; PROXY_PID=""; }
 trap stop_proxy EXIT
 
 for M in $MODELS; do
-    TAG=$(basename "$M"); OUT="results_big/$TAG"; mkdir -p "$OUT"; LOAD="$M"
+    TAG=$(basename "$M"); OUT="results_big/$TAG"; mkdir -p "$OUT"
     echo "=================== $M ==================="
     if [ ! -f "$OUT/eval.done" ]; then
         rm -rf "$OUT/eval"; mkdir -p "$OUT/eval"
@@ -104,7 +90,7 @@ for M in $MODELS; do
         touch "$OUT/smoke.done"
     fi
     if [ ! -f "$OUT/profile.done" ]; then
-        python benchmarks/profile_ttft.py --data-dir "$OUT/eval" --scope domain:eval-k15 --model "$LOAD" \
+        python benchmarks/profile_ttft.py --data-dir "$OUT/eval" --scope domain:eval-k15 --model "$M" --disable-mmap \
             > "$OUT/profile_k15.md" 2> "$OUT/profile.err"
         touch "$OUT/profile.done"
     fi

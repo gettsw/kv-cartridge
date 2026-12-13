@@ -32,6 +32,7 @@ def main() -> None:
     ap.add_argument("--scope", required=True)
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     ap.add_argument("--reps", type=int, default=20)
+    ap.add_argument("--disable-mmap", action="store_true", help="read shards into RAM (30B+ on GPFS)")
     a = ap.parse_args()
 
     import torch
@@ -45,7 +46,8 @@ def main() -> None:
     store = CurationStore(data / "curation.db")
     pub = load_or_create_signing_key(data / "operator_ed25519.key").public_key()
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16, device_map="cuda").eval()  # as proxy
+    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16, device_map="cuda",
+                                                 disable_mmap=a.disable_mmap).eval()  # as the proxy
     rt = CartridgeRuntime(model, tok, device="cuda")
     sync = torch.cuda.synchronize
 

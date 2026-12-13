@@ -364,6 +364,8 @@ def main(argv: Optional[List[str]] = None) -> None:
                     help="manual: stage for operator approval; auto: promote + compact during consolidation")
     ap.add_argument("--distiller-mode", choices=("llm", "keyword"), default="llm")
     ap.add_argument("--debug-timing", action="store_true", help="add an X-KV-Timing header (ms per segment)")
+    ap.add_argument("--disable-mmap", action="store_true",
+                    help="read weight shards into RAM instead of mmap (needed for 30B+ on GPFS, e.g. JARVIS)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.debug_timing else logging.INFO)
 
@@ -377,7 +379,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         tok = AutoTokenizer.from_pretrained(args.local_model)
         # device_map loads weights straight onto the device (a 32B model would otherwise need ~65 GB of host RAM).
         model = AutoModelForCausalLM.from_pretrained(args.local_model, dtype=torch.bfloat16,
-                                                     device_map=args.device).eval()
+                                                     device_map=args.device, disable_mmap=args.disable_mmap).eval()
         runtime = CartridgeRuntime(model, tok, device=args.device)
         compiler = CartridgeCompiler(model, tok, device=args.device)
     upstream = httpx.AsyncClient(base_url=args.upstream, timeout=600) if args.upstream else None
