@@ -1,0 +1,82 @@
+{
+  "model": "Qwen/Qwen2.5-14B-Instruct",
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "conditions": {
+    "K15": {
+      "text": {
+        "median": 22.249338682740927,
+        "p95": 22.445654030889273
+      },
+      "suffix": {
+        "median": 56.07216199859977,
+        "p95": 56.36938055977225
+      },
+      "prefix": {
+        "median": 26.010125875473022,
+        "p95": 26.17793483659625
+      },
+      "text_prompt_tokens": 179,
+      "kv_tokens": 133,
+      "cartridge_prompt_tokens": 25,
+      "compile_ms": 231.56660795211792,
+      "rules": 15
+    },
+    "K40": {
+      "text": {
+        "median": 32.51998079940677,
+        "p95": 32.59549709036946
+      },
+      "suffix": {
+        "median": 56.57727876678109,
+        "p95": 57.85542353987694
+      },
+      "prefix": {
+        "median": 26.253982912749052,
+        "p95": 33.19744812324643
+      },
+      "text_prompt_tokens": 446,
+      "kv_tokens": 375,
+      "cartridge_prompt_tokens": 25,
+      "compile_ms": 72.22059881314635,
+      "rules": 40
+    },
+    "K100": {
+      "text": {
+        "median": 67.70174577832222,
+        "p95": 68.07886064052582
+      },
+      "suffix": {
+        "median": 56.37876316905022,
+        "p95": 57.04686464741826
+      },
+      "prefix": {
+        "median": 26.141200680285692,
+        "p95": 26.371563784778118
+      },
+      "text_prompt_tokens": 1131,
+      "kv_tokens": 1000,
+      "cartridge_prompt_tokens": 25,
+      "compile_ms": 115.34922197461128,
+      "rules": 100
+    },
+    "MCP4k": {
+      "text": {
+        "median": 228.9858409203589,
+        "p95": 230.01950001344085
+      },
+      "suffix": {
+        "median": 66.8861223384738,
+        "p95": 69.62160626426339
+      },
+      "prefix": {
+        "median": 33.28370722010732,
+        "p95": 33.66254409775138
+      },
+      "text_prompt_tokens": 4046,
+      "kv_tokens": 4021,
+      "cartridge_prompt_tokens": 25,
+      "compile_ms": 272.99923123791814,
+      "rules": null
+    }
+  }
+}
