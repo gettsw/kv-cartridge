@@ -1,280 +1,216 @@
-# KV-Cartridge: Turn `AGENTS.md` and `SKILL.md` into Compiled Tensor Files (`.safetensors`)
+# KV-Cartridge
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-brightgreen.svg)]()
-[![Hardware Verified](https://img.shields.io/badge/Hardware-AMD%20Instinct%20MI300X%20%7C%20NVIDIA%20RTX%20%2F%20H100-red.svg)]()
-[![Format](https://img.shields.io/badge/Format-safetensors--v2-purple.svg)]()
-[![Patent](https://img.shields.io/badge/Status-Patent%20Pending-orange.svg)]()
+[![Release](https://img.shields.io/badge/release-v0.2.1-informational.svg)](https://github.com/gettsw/kv-cartridge/releases)
+[![Docker build](https://github.com/gettsw/kv-cartridge/actions/workflows/docker-build.yml/badge.svg)](https://github.com/gettsw/kv-cartridge/actions/workflows/docker-build.yml)
+[![Patent](https://img.shields.io/badge/Status-Patent%20Pending-orange.svg)](#license-and-patent-status)
 
-Compile `AGENTS.md` instructions and `SKILL.md` procedures into portable, binary `.safetensors` Key-Value cartridges. Mount them into LLM working memory in **15 microseconds** with **zero prompt tokens**, reducing prefill compute by **80% to 98%** while preserving 100% procedural rule adherence.
+**Standing instructions as compiled, signed KV-cache cartridges instead of system-prompt text.**
 
-> **Deployment Requirements & Compatibility Notice:**  
-> KV-Cartridge operates directly at the **transformer activation memory layer** by dynamically splicing pre-computed Key-Value activation states into the model's working KV cache.  
-> * **Supported Deployments**: Requires an inference engine with **direct model memory access** (e.g., self-hosted PyTorch, vLLM, SGLang, local workstation GPUs, or dedicated private cloud/enterprise clusters running open-weight models such as Qwen, Llama, Mistral, and Nemotron).  
-> * **Incompatible Deployments**: Will **not work with closed, third-party commercial API endpoints** (such as `api.openai.com` or `api.anthropic.com`), as black-box SaaS providers do not expose internal KV memory buffers or allow activation cache injection.
+Agents re-send the same "always do X, never do Y" block on every request. KV-Cartridge compiles those rules once into precomputed key/value tensors (signed `.safetensors` files) and splices them into the model's KV cache at request time, so a rule costs **zero prompt tokens**.
 
----
+v0.2 adds an **operator proxy**: an OpenAI-compatible server that learns rules from your chats, lets you approve them, compiles each project's rules into one Ed25519-signed cartridge, and refuses to serve a cartridge that has been modified on disk.
 
-## The Problem: Markdown Prompt Overhead in AI Agents
-
-Modern autonomous coding systems and agent frameworks (including Cursor, Goose, Claude Code, Windsurf, Copilot, and LangChain) depend on structured markdown files for configuration:
-* `AGENTS.md` / `CLAUDE.md`: 1,000 to 3,000 tokens of repository rules, architecture guidelines, and constraints.
-* `SKILL.md` / `TOOLS.md`: 300 to 1,500 tokens of step-by-step procedures and tool call schemas per skill.
-
-On **every single turn** of an agent interaction loop, these static markdown strings are repeatedly passed into the model's context window:
-1. **Compute and Cost Redundancy**: Up to 80%–95% of tokens processed across multi-turn agent sessions are spent re-reading unchanged markdown files.
-2. **Time-to-First-Token (TTFT) Latency**: The inference engine must re-tokenize, project, and compute self-attention over thousands of static tokens before generating output.
-3. **Attention Degradation ("Lost-in-the-Middle")**: As the conversational history expands, the model's attention over early prompt instructions diminishes, leading to rule violations.
+> Needs direct access to the model's KV cache: self-hosted open-weight models (PyTorch / Hugging Face today). It cannot work through closed APIs such as `api.openai.com` or `api.anthropic.com`.
 
 ---
 
-## The Solution: Ahead-of-Time Compiled Neural Libraries
+## v0.2 results at a glance
 
-Traditional software engineering does not re-interpret source code headers on every execution cycle; source is compiled into shared libraries (`.so` / `.dll`).
+Pre-registered 4-gate eval, **Qwen2.5-1.5B-Instruct on an RTX 4070 Laptop GPU**, greedy decoding. A0 = no rules, A1 = rules as a system prompt, A2 = compiled cartridge; A1 and A2 use the same weights. Full report: [`kvop_eval3/eval_report_split.md`](kvop_eval3/eval_report_split.md).
 
-**KV-Cartridge applies Ahead-of-Time (AOT) compilation to agent instructions:**
-Instead of submitting raw markdown text strings on every API call, `AGENTS.md` and `SKILL.md` files are compiled once into binary `.safetensors` Key-Value activation files. At runtime, the model virtually splices the pre-computed activation states into its Key-Value cache in **15 microseconds**.
+| Gate | What it tests | Result |
+|---|---|---|
+| 1. Persistence | Rule taught over 3 turns, then 10 fresh prompts with no system prompt | **0 extra prompt tokens**; type annotations **9/9 (A2) vs 0/10 (A0)**. One-line docstrings 0/9, so the strict composite fails |
+| 2. Tamper | Flip 1 byte of the active cartridge while it is cached in VRAM | **HTTP 503, 0 tokens generated**; restore → 200 with byte-identical output |
+| 3. Scope isolation | JSON-only and bullets-only scopes interleaved on one model | **0/20 cross-scope bleed**; bullets 10/10; JSON 10/10 after stripping code fences (0/10 strict) |
+| 4. Scaling | 1 → 15 rules, A1 vs A2 | Prompt tokens **flat at 44** (A1: 47 → 180); adherence at K=15 **60% vs 49%**; **time to first token is slower** (see below) |
 
-```
-Traditional In-Context Prompting (Recomputed Every Turn):
-+----------------------------------------------------------+------------------------+
-| AGENTS.md (1,500 tokens) + SKILL.md (800 tokens)         | User Query (40 tokens) |
-+----------------------------------------------------------+------------------------+
-  --> Engine prefills 2,340 tokens on EVERY turn (High latency, high cost, attention decay)
+| K rules | A1 prompt tokens | A2 prompt tokens | A2 KV tokens | A1 TTFT | A2 TTFT | A1 adherence | A2 adherence |
+|---|---|---|---|---|---|---|---|
+| 1 | 47 | 44 | 12 | 64 ms | 87 ms | 60% | 100% |
+| 5 | 89 | 44 | 50 | 55 ms | 98 ms | 28% | 24% |
+| 10 | 127 | 44 | 83 | 52 ms | 92 ms | 56% | 60% |
+| 15 | 180 | 44 | 131 | 65 ms | 106 ms | 49% | 60% |
 
-KV-Cartridge (Compiled Binary Tensor Mounting):
-+------------------------+  <-- [ Mounted agent.safetensors (15 us) ]
-| User Query (40 tokens) |  <-- [ Mounted skill.safetensors (15 us) ]
-+------------------------+
-  --> Engine prefills ONLY 40 tokens (-98% prompt tokens, zero markdown overhead)
-```
-
----
-
-## Empirical Benchmarks
-
-### 1. Developer Agent Workflows (NVIDIA GeForce RTX 4070 Laptop GPU)
-Evaluated with production agent markdown files on `Qwen/Qwen2.5-3B-Instruct`:
-
-| Target Specification | Token Size | Compilation Time | Cartridge Size | Prefill Token Reduction | Procedural Rule Retention |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Goose `AGENTS.md`** | 1,397 tokens | **1,054 ms** | 50.3 MB | **-98.8%** | **100.0%** (Strict Repo Rules Preserved) |
-| **`review-changes/SKILL.md`** | 276 tokens | **92.9 ms** | 9.9 MB | **-85.2%** | **100.0%** (Immediate Tool Dispatch) |
-
-### 2. Enterprise Scaling Benchmarks (AMD Instinct MI300X 192GB HBM3)
-Evaluated in native `bfloat16` across leading open-weight model architectures:
-
-| Model Architecture | Parameter Scale | Base Model | In-Context Baseline | KV-Cartridge | Prefill Reduction | Compilation Latency |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`Qwen/Qwen2.5-72B-Instruct`** | 72 Billion | 0.0% | 100.0% | **100.0%** | **-79.0%** | **59 ms** |
-| **`nvidia/Llama-3.1-Nemotron-70B-Instruct-HF`** | 70 Billion | 0.0% | 100.0% | **100.0%** | **-79.7%** | **63 ms** |
-| **`deepseek-ai/DeepSeek-R1-Distill-Qwen-32B`** | 32 Billion | 0.0% | 100.0% | **100.0%** | **-78.1%** | **58 ms** |
+**Where it loses.** At these sizes a cartridge is ~40 ms slower to the first token. The cache is not the cause (a cached cartridge costs a 3 ms file re-hash and no load). The splice needs **two forward passes** (the prompt, then the closing tokens after the cartridge), and a 1.5B forward pass in eager Hugging Face is launch-bound at ~40 ms whether the prompt is 44 or 177 tokens. A one-pass layout is the next step ([Roadmap](#roadmap)). Adherence uses n = 5 prompts per K from one run, so treat it as noisy.
 
 ---
 
-## Memory Access & Supported Environments
+## Quickstart: the operator proxy
 
-Because KV-Cartridge operates by splicing activation tensors directly into the attention mechanism, the hosting service or application must have **direct access to the model's memory space**:
-
-| Environment Type | Compatibility | Deployment Characteristics |
-| :--- | :---: | :--- |
-| **Local Developer Workstations** | **Supported** | Local GPUs (NVIDIA RTX, AMD Radeon) or CPU environments running standard PyTorch / Hugging Face. |
-| **Self-Hosted Cloud Instances** | **Supported** | Dedicated VMs (RunPod, Lambda, AWS, GCP, DigitalOcean) running open-weight model architectures. |
-| **Enterprise Private Clusters** | **Supported** | Private VPCs and on-premise clusters running dedicated inference engines (vLLM, SGLang, TGI). |
-| **Commercial SaaS APIs** | **Not Supported** | Closed endpoints (`api.openai.com`, `api.anthropic.com`) do not expose internal KV memory buffers. |
-
----
-
----
-
-## Installation
+### Docker (NVIDIA GPU)
 
 ```bash
-git clone https://github.com/gettsw/kv-cartridge.git
-cd kv-cartridge
-pip install -e .
+git clone https://github.com/gettsw/kv-cartridge.git && cd kv-cartridge
+docker compose up --build          # needs the NVIDIA Container Toolkit
+curl http://127.0.0.1:8000/v1/models
 ```
 
-Verify your installation with the CPU mathematical invariance test (completes in <1 second with no GPU required):
+Verified on an RTX 4070 under WSL2 with [`benchmarks/docker_gpu_smoke.sh`](benchmarks/docker_gpu_smoke.sh): CUDA in the container, teach → consolidate → approve → signed cartridge, chat through it, 1-byte tamper on the volume → 503, restore → 200.
+
+### From source
+
 ```bash
-cartridge test
+pip install -e ".[proxy]"
+python -m kv_cartridge.proxy --data-dir ./kvop --local-model Qwen/Qwen2.5-1.5B-Instruct \
+    --consolidation-mode idle --promotion-mode manual
 ```
+
+### Use it
+
+Point any OpenAI client at `http://127.0.0.1:8000/v1` and choose a project with the `X-KV-Scope` header (`global`, `project:<name>` or `domain:<name>`):
+
+```bash
+curl http://127.0.0.1:8000/v1/chat/completions -H 'content-type: application/json' \
+  -H 'X-KV-Scope: project:myapp' \
+  -d '{"model": "cartridge:Qwen2.5-1.5B-Instruct",
+       "messages": [{"role": "user", "content": "From now on, always use type hints. Write a slugify function."}]}'
+```
+
+- `model: "cartridge:<name>"` runs the local model with the scope's cartridges spliced in.
+- Any other model name is forwarded to `--upstream` (for example Ollama) with the same rules injected as a system message, so you can compare both modes on the same scope.
+
+### Review what it learned
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/operator/consolidate \
+  -H 'content-type: application/json' -d '{"scope": "project:myapp"}'                         # or wait for idle
+curl "http://127.0.0.1:8000/v1/operator/staging?scope=project:myapp"                         # staged rules
+curl -X POST http://127.0.0.1:8000/v1/operator/staging/<rule_id>/approve                     # compile + compact
+curl -X POST http://127.0.0.1:8000/v1/operator/staging/<rule_id>/reject
+curl "http://127.0.0.1:8000/v1/operator/cartridges?scope=project:myapp"                      # active + archived
+```
+
+[`examples/07_terminal_chat.py`](examples/07_terminal_chat.py) is a small terminal chat client for the proxy.
 
 ---
 
-## Quickstart
+## How it works
 
-### 1. Compile `AGENTS.md` into a Binary Tensor File
-```bash
-cartridge compile-agent AGENTS.md --model Qwen/Qwen2.5-3B-Instruct --out senior_dev.safetensors
-```
-
-### 2. Compile `SKILL.md` into a Skill Cartridge
-```bash
-cartridge compile-skill git_review.skill.md --model Qwen/Qwen2.5-3B-Instruct --out review.safetensors
-```
-
-### 3. Inspect the Compiled Binary Cartridge
-```bash
-cartridge inspect senior_dev.safetensors
-```
 ```text
-============================================================
-KV-CARTRIDGE INSPECTION: senior_dev.safetensors
-============================================================
-  Name:                  senior-software-engineering-agent
-  Cartridge Type:        AGENT
-  Target Architecture:   Qwen/Qwen2.5-3B-Instruct
-  Format:                kv-cartridge-safetensors-v2
-  File Size:             50.3 MB
-  Virtual Tokens:        1397
-  Transformer Layers:    36
-  KV Attention Heads:    2
-  Attention Head Dim:    128
-  Integrity:             SHA-256 Verified OK
-============================================================
+chat request ──► proxy ──► verify + splice the scope's cartridge ──► generate
+                   │
+                   └─► (after the reply) log the turn to L3            no learning on the hot path
+
+consolidation (idle timer or POST /v1/operator/consolidate)
+  L3 turns ──► distiller (local LLM, one turn at a time; or keyword rules) ──► L1 staged rules
+  L1 ──► approve (or --promotion-mode auto) ──► admission: duplicate, conflict and injection checks
+     ──► compile ──► compact the scope into ONE Ed25519-signed cartridge ──► L2 active
 ```
 
-### 4. Execute Inference with Zero Prompt Tokens
-```bash
-cartridge run \
-  --model Qwen/Qwen2.5-3B-Instruct \
-  --agent senior_dev.safetensors \
-  --skill review.safetensors \
-  --prompt "Review this pull request diff..."
-```
+- **One cartridge per scope.** Promoted rules are merged into one cartridge per scope, so a request splices one cartridge no matter how many rules the scope has. Superseded cartridges are archived, not deleted.
+- **Fail-closed integrity.** On every request the proxy re-hashes the cartridge file on disk (SHA-256 of the whole file, never mtime/size) and compares it with the signed manifest before using the copy cached in VRAM. Any mismatch evicts the cache entry and returns HTTP 503 before a token is generated. A cache miss re-checks the Ed25519 signature, model geometry and tensor hash.
+- **Scopes are independent.** The same rule can be learned separately in two projects; `global` cartridges apply to every scope.
+- **Human in the loop by default.** `--promotion-mode manual` (the default) stages rules for approval; the distiller is a 1.5B model and will sometimes miss or invent rules.
+
+### Proxy options
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--consolidation-mode {off,manual,idle}` | `manual` | `idle` consolidates scopes that have been quiet for `--idle-timeout-sec` (default 300) with at least `--min-consolidation-turns` (default 3) new turns |
+| `--promotion-mode {manual,auto}` | `manual` | `auto` promotes and compacts during consolidation |
+| `--distiller-mode {llm,keyword}` | `llm` | `keyword` is a deterministic regex extractor (used by the eval and CPU tests) |
+| `--vram-cache-size N` | `16` | verified cartridges kept on the GPU (LRU) |
+| `--upstream URL` | none | OpenAI-compatible server for text mode, e.g. `http://localhost:11434/v1` |
+| `--debug-timing` | off | adds an `X-KV-Timing` header (`db_lookup_ms`, `verify_ms`, `load_h2d_ms`, `forward_ms`) |
 
 ---
 
-## Python SDK: Dynamic Mounting and Skill Hot-Swapping
+## Compile `AGENTS.md` and `SKILL.md` yourself
 
-Autonomous agents can mount guidelines and switch specialized skills dynamically at runtime in **15 microseconds**:
+The compiler and runtime work without the proxy.
+
+```bash
+pip install -e .
+cartridge test                                   # CPU invariance test, no GPU needed
+cartridge compile-agent AGENTS.md --model Qwen/Qwen2.5-3B-Instruct --out agent.safetensors
+cartridge compile-skill git_review.skill.md --model Qwen/Qwen2.5-3B-Instruct --out review.safetensors
+cartridge inspect agent.safetensors              # name, type, geometry, virtual tokens, SHA-256 check
+cartridge run --model Qwen/Qwen2.5-3B-Instruct --agent agent.safetensors --skill review.safetensors \
+    --prompt "Review this pull request diff..."
+```
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from kv_cartridge import CartridgeCompiler, CartridgeRuntime, KVCartridge
+from kv_cartridge import CartridgeCompiler, CartridgeRuntime
 
-# 1. Load target base model
 tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-3B-Instruct")
 model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-3B-Instruct", device_map="auto")
 
-# 2. Compile specifications (or load existing pre-compiled .safetensors binaries)
 compiler = CartridgeCompiler(model, tokenizer)
-agent_cartridge = compiler.compile_agent("AGENTS.md")
-review_cartridge = compiler.compile_skill("skills/git_review.skill.md")
-db_cartridge = compiler.compile_skill("skills/db_migration.skill.md")
+agent = compiler.compile_agent("AGENTS.md")
+review = compiler.compile_skill("skills/git_review.skill.md")
+db = compiler.compile_skill("skills/db_migration.skill.md")
 
-# 3. Mount Agent and Skill into active working memory (15 microseconds)
 runtime = CartridgeRuntime(model, tokenizer)
-runtime.mount_agent(agent_cartridge)
-runtime.mount_skill(review_cartridge)
+runtime.mount_agent(agent)
+runtime.mount_skill(review)
+print(runtime.generate("Check this diff: + if token == 'admin': return True"))
 
-# 4. Generate with zero prompt tokens for AGENTS.md or SKILL.md
-response = runtime.generate("Check this diff: + if token == 'admin': return True")
-print(response)
-
-# 5. Dynamic Hot-Swap: Switch skills at runtime without reloading model weights
-runtime.dismount_skill("git-code-reviewer")
-runtime.mount_skill(db_cartridge)
+runtime.dismount_skill("git-code-reviewer")      # swap skills without reloading weights
+runtime.mount_skill(db)
 ```
 
----
-
-## Operator Proxy (v0.2): Learned Rules as Signed Cartridges
-
-An OpenAI-compatible proxy that learns standing instructions from your chats and serves them as KV cartridges, scoped per project with an `X-KV-Scope` header.
-
-```bash
-pip install ".[proxy]"
-python -m kv_cartridge.proxy --data-dir ./kvop --local-model Qwen/Qwen2.5-1.5B-Instruct \
-    --consolidation-mode idle --promotion-mode manual
-# chat: model "cartridge:Qwen2.5-1.5B-Instruct" at http://127.0.0.1:8000/v1
-# review: GET /v1/operator/staging, POST /v1/operator/staging/{id}/approve, GET /v1/operator/cartridges
-```
-
-- **Learning off the hot path:** chats are logged; when a scope goes idle the local model distills its standing rules into a staging queue for approval (or `--promotion-mode auto`), and each scope is compacted into one Ed25519-signed cartridge.
-- **Fail-closed:** every request re-hashes the cartridge on disk before using the cached VRAM copy; one flipped byte returns HTTP 503 with nothing generated.
-- **Eval:** 4-gate results on Qwen2.5-1.5B / RTX 4070, including where cartridges lose on time-to-first-token, are in [`kvop_eval3/eval_report_split.md`](kvop_eval3/eval_report_split.md); harness in [`benchmarks/`](benchmarks/).
-- **Docker:** `docker compose up --build` (NVIDIA Container Toolkit). CI checks that the image builds; [`benchmarks/docker_gpu_smoke.sh`](benchmarks/docker_gpu_smoke.sh) passed on an RTX 4070 (WSL2): CUDA in the container, teach → consolidate → approve → signed cartridge, cartridge-mode chat, 1-byte tamper on the volume → 503, restore → 200.
+Each `.safetensors` cartridge embeds a SHA-256 hash of its tensors; `KVCartridge.load_safetensors` raises `ValueError` if the content was modified. The proxy adds a whole-file hash and an Ed25519 signature on top.
 
 ---
 
-## Mechanism: Deferred Rotary Position Embedding (Deferred-RoPE)
+## Mechanism: deferred RoPE
 
-Standard Key-Value prefix caching fails when repositioning or composing prompts because Rotary Position Embeddings (RoPE) bind absolute sequence positions directly into Key tensors:
+Ordinary prefix caching only works when the cached text sits at the exact same position, because rotary position embeddings (RoPE) are baked into the cached keys: `K = RoPE(pos, X·W_k)`.
 
-```
-K_baked = RoPE(pos, X @ W_k)
-```
+KV-Cartridge stores keys **before** rotation and rotates them at splice time:
 
-If the prompt prefix changes, or if multiple skills are combined dynamically, the query-key dot products `(Q · K^T)` become distorted, corrupting generation output.
+1. **Compile:** run the rule text through the model once and capture the unrotated keys `K_raw = X·W_k` (and the values) from every layer.
+2. **Splice:** once the request's prefix length `N` is known, rotate each cartridge key to its target position, `K[i] = RoPE(N + i, K_raw[i])`, and concatenate it into a fresh KV cache after the prompt. Several cartridges can be chained.
+3. **Generate:** the model attends to the cartridge exactly as it would to tokens at those positions.
 
-### The Deferred-RoPE Architecture
-
-1. **Pre-RoPE Capture**: During compilation, `CartridgeCompiler` intercepts unrotated key projections directly from `k_proj` prior to the rotary embedding operation:
-   ```
-   K_raw = X @ W_k
-   ```
-
-2. **Dynamic Splice-Time Rotation**: At inference time, once the user query length `N_prefix` is established, `CartridgeRuntime` applies rotary position embeddings to the exact target range `[N_prefix, N_prefix + L_cartridge)`:
-   ```
-   K_spliced[i] = RoPE(N_prefix + i, K_raw[i])
-   ```
-
-3. **Bitwise Mathematical Equivalence**: Attention scores computed between new query tokens and spliced keys are identical to executing the entire prompt from scratch, but without computing attention over the prompt tokens.
+This makes positions exact, but the result is **not identical** to putting the text in the prompt. The cartridge was computed without seeing the user's prompt, so its keys and values lack that context. Earlier experiments measured 0.70–0.87 logit cosine similarity against text prefill, depending on length. This approximation is why the gates above measure behaviour directly.
 
 ---
 
-## Architecture Comparison
+## Limitations
 
-| Capability | In-Context Markdown | Static Prefix Caching (vLLM) | LoRA Fine-Tuning | KV-Cartridge |
-| :--- | :---: | :---: | :---: | :---: |
-| **Prefill Token Overhead** | 100% (Full Prompt) | 0% (Exact prefix match only) | 0% | **0% (Guaranteed)** |
-| **Hot-Swap Latency** | 0 us | High (on cache misses) | 100 ms – 1 s | **~15 us** |
-| **Memory Footprint** | Recomputed every turn | Gigabytes of VRAM | Weight duplicate | **~10–50 MB file** |
-| **Dynamic Skill Chaining** | String concatenation | Not Supported | Merge conflicts | **Supported (Arbitrary N)** |
-| **Weight Modification** | None | None | Modifies weights | **None (Pure Non-Parametric)** |
-| **Catastrophic Forgetting**| N/A | N/A | High risk | **Zero Risk** |
-| **Compilation Latency** | None | None | Hours/Days on GPU | **Single forward pass (<1s)** |
+- **Latency:** two forward passes per request; slower than a system prompt below a few hundred rule tokens on a 1.5B model (Gate 4).
+- **Decoding:** cartridge mode is greedy only and has no tool calling yet.
+- **Distiller:** a 1.5B model reads each turn; expect missed and spurious rules, which is why approval is on by default.
+- **Engines:** eager Hugging Face / PyTorch only; no vLLM or SGLang integration yet.
+- **Evidence:** one model size, one GPU, small n per condition.
 
 ---
 
-## Integrity Verification
+## Roadmap
 
-Every `.safetensors` cartridge contains an embedded SHA-256 integrity hash calculated across the raw tensor buffers:
-
-```python
-# Modified or corrupted cartridge binaries are immediately rejected upon load:
-try:
-    cartridge = KVCartridge.load_safetensors("tampered_cartridge.safetensors")
-except ValueError as error:
-    print(error)  # "SHA-256 integrity mismatch: Cartridge content was modified or corrupted."
-```
+- **One-pass layout:** place the cartridge before the user turn with its rotation precomputed, so a request needs one forward pass (target: TTFT at or below the system-prompt baseline).
+- **Larger rule banks:** measure where the prompt-token cost of system prompts starts to dominate (thousands of tokens).
+- **Distiller options:** keyword pre-filter in front of the LLM, or an upstream model for distillation.
+- **Inference engines:** vLLM / SGLang integration.
 
 ---
 
-## Architectural Implication: Making Model Abliteration Obsolete
+## Repository layout
 
-In current open-weight language models, alignment and safety guardrails are baked directly into model weights via RLHF, DPO, or supervised fine-tuning.
-
-This parametric approach introduces a fundamental vulnerability known as **model abliteration** (Arditi et al., 2024):
-* Refusal mechanisms in open-weight models are mediated by low-rank linear directions in the weight matrices.
-* Anyone can calculate this refusal vector and subtract it from the weight tensors (`W_proj = W_proj - r @ r.T @ W_proj`), stripping guardrails in seconds without fine-tuning.
-* Adversarial fine-tuning with even a few dozen LoRA gradient steps routinely overwrites parametric safety behaviors.
-
-### Non-Parametric Alignment in Activation Space
-
-KV-Cartridge decouples behavioral policies, safety guardrails, and operational constraints from model weights entirely:
-
-1. **No Weight Vectors to Abliterate**: The base model weights remain pristine, un-lobotomized, and general-purpose. Because guardrails are not encoded in weight space, there is no weight-space refusal vector to project out or abliterate.
-2. **Cryptographic Immutability**: Behavioral policies are delivered as signed, immutable Key-Value tensor cartridges. Any unauthorized modification to the cartridge triggers an immediate SHA-256 integrity rejection before memory mounting.
-3. **Deterministic Activation Anchoring**: The cartridge is virtually spliced into the model's active KV attention cache at runtime. The attention heads attend to the immutable policy tokens with 100% adherence.
-
-If open-weight foundation models are distributed alongside cryptographically verified, immutable Key-Value cartridges, **weight-based model abliteration and alignment degradation become fundamentally obsolete**.
+| Path | Contents |
+|---|---|
+| `kv_cartridge/engine.py` | compiler, runtime, deferred-RoPE splice, `.safetensors` format |
+| `kv_cartridge/proxy.py` | OpenAI-compatible operator proxy and operator endpoints |
+| `kv_cartridge/vram_cache.py` | SHA-256-guarded LRU cache of verified cartridges |
+| `kv_cartridge/curation/` | store (SQLite), extractor, admission, consolidator, compactor, telemetry |
+| `benchmarks/` | 4-gate eval harness, strict/lenient re-grader, TTFT segment profiler, Docker GPU smoke test |
+| `kvop_eval3/eval_report_split.md` | v0.2 eval report |
+| `tests/` | CPU test suite (`pytest`) |
 
 ---
 
-## Intellectual Property & Open-Core Specification
+## Research direction: policies outside the weights
+
+Safety and behaviour policies in open-weight models usually live in the weights, where they can be removed: refusal behaviour can be projected out ("abliteration", Arditi et al., 2024) or overwritten by a short fine-tune. KV-Cartridge explores the alternative of delivering policies as signed, verifiable cartridges that leave the weights untouched. Gate 2 shows the integrity half works: a modified cartridge is refused. Whether cartridges can make a model follow a policy *reliably* is an open question; Gates 1 and 4 show strong but incomplete adherence on a 1.5B model.
+
+---
+
+## License and patent status
 
 * **Open-Core Engine**: This repository is licensed under the **Apache License 2.0**. Developers and enterprises are free to use, modify, and integrate the AOT KV-Cartridge compiler, format, and runtime into applications and inference engines.
 * **Patent Status**: Key-Value Cartridge Ahead-of-Time compilation, Deferred-RoPE virtual splicing, and confidential hardware enclave habit isolation are protected under **U.S. Provisional Patent Application (Serial No. 63/921,555, Filed November 19, 2026, William Henry Getts)**.
@@ -284,7 +220,9 @@ If open-weight foundation models are distributed alongside cryptographically ver
 
 ## Contributing
 
-Contributions are welcome. Run the test suite to verify mathematical invariance and format compatibility:
+Contributions are welcome. Run the CPU test suite (no GPU needed):
+
 ```bash
+pip install -e ".[dev]"
 pytest tests/
 ```
