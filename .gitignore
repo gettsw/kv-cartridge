@@ -47,3 +47,13 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Operator proxy runs (data dirs, logs); keep the v0.2 eval report
+kvop*/*
+!kvop_eval3/
+!kvop_eval3/eval_report_split.md
+kvop*.log
+kvop*.out
+.serena/
+.code-review-graph/
+

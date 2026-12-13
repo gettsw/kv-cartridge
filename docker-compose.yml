@@ -1,0 +1,30 @@
+# kv-cartridge operator proxy on one NVIDIA GPU (needs the NVIDIA Container Toolkit).
+#   docker compose up --build
+#   curl http://127.0.0.1:8000/v1/models
+# Text mode against a host Ollama: add  --upstream http://host.docker.internal:11434/v1  to command.
+services:
+  kvop:
+    build: .
+    image: kv-cartridge:0.2.0
+    ports:
+      - "127.0.0.1:8000:8000"   # local only: the operator endpoints have no auth
+    volumes:
+      - kvop-data:/data          # curation.db, artifacts/, operator_ed25519.key
+      - hf-cache:/hf-cache       # model weights, downloaded once
+    command: ["--local-model", "Qwen/Qwen2.5-1.5B-Instruct",
+              "--consolidation-mode", "idle", "--idle-timeout-sec", "300",
+              "--distiller-mode", "llm", "--promotion-mode", "manual"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  kvop-data:
+  hf-cache:

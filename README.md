@@ -180,6 +180,25 @@ runtime.mount_skill(db_cartridge)
 
 ---
 
+## Operator Proxy (v0.2): Learned Rules as Signed Cartridges
+
+An OpenAI-compatible proxy that learns standing instructions from your chats and serves them as KV cartridges, scoped per project with an `X-KV-Scope` header.
+
+```bash
+pip install ".[proxy]"
+python -m kv_cartridge.proxy --data-dir ./kvop --local-model Qwen/Qwen2.5-1.5B-Instruct \
+    --consolidation-mode idle --promotion-mode manual
+# chat: model "cartridge:Qwen2.5-1.5B-Instruct" at http://127.0.0.1:8000/v1
+# review: GET /v1/operator/staging, POST /v1/operator/staging/{id}/approve, GET /v1/operator/cartridges
+```
+
+- **Learning off the hot path:** chats are logged; when a scope goes idle the local model distills its standing rules into a staging queue for approval (or `--promotion-mode auto`), and each scope is compacted into one Ed25519-signed cartridge.
+- **Fail-closed:** every request re-hashes the cartridge on disk before using the cached VRAM copy; one flipped byte returns HTTP 503 with nothing generated.
+- **Eval:** 4-gate results on Qwen2.5-1.5B / RTX 4070, including where cartridges lose on time-to-first-token, are in [`kvop_eval3/eval_report_split.md`](kvop_eval3/eval_report_split.md); harness in [`benchmarks/`](benchmarks/).
+- **Docker:** `docker compose up --build` (NVIDIA Container Toolkit). CI only checks that the image builds; the container has not yet been run on a GPU.
+
+---
+
 ## Mechanism: Deferred Rotary Position Embedding (Deferred-RoPE)
 
 Standard Key-Value prefix caching fails when repositioning or composing prompts because Rotary Position Embeddings (RoPE) bind absolute sequence positions directly into Key tensors:

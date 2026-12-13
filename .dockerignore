@@ -1,0 +1,13 @@
+.git
+.venv
+.serena
+.code-review-graph
+.pytest_cache
+**/__pycache__
+kvop*
+*.log
+*.out
+*.safetensors
+tests
+benchmarks
+examples

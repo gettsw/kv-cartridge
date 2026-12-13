@@ -205,8 +205,9 @@ class KVCartridge:
                     f"SHA-256 integrity mismatch for {filepath}. Expected {header['sha256']}, got {actual_sha}."
                 )
 
-            k_raw = [k.to(device) for k in k_cpu]
-            v_slice = [v.to(device) for v in v_cpu]
+            # copy=True: on CPU a plain .to() keeps the mmap alive, which locks the file on Windows.
+            k_raw = [k.to(device, copy=True) for k in k_cpu]
+            v_slice = [v.to(device, copy=True) for v in v_cpu]
 
         metadata = CartridgeMetadata(
             name=header["name"],
@@ -500,13 +501,18 @@ class CartridgeRuntime:
     @torch.no_grad()
     def generate_stream(
         self,
-        user_message: str,
+        user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
     ) -> Generator[str, None, None]:
-        """Streams autoregressive tokens from the model with active cartridges mounted."""
+        """Streams autoregressive tokens from the model with active cartridges mounted.
+
+        `user_message` is one user turn, or a full chat `messages` list (system/user/assistant turns);
+        cartridges are spliced after the last turn, right before the assistant generation prompt.
+        """
         tok = self.tokenizer
         model = self.model
+        messages = [{"role": "user", "content": user_message}] if isinstance(user_message, str) else user_message
 
         stops = set(
             model.generation_config.eos_token_id
@@ -516,7 +522,7 @@ class CartridgeRuntime:
 
         if not self.active_cartridges:
             prompt_text = tok.apply_chat_template(
-                [{"role": "user", "content": user_message}],
+                messages,
                 tokenize=False,
                 add_generation_prompt=True,
             )
@@ -527,7 +533,7 @@ class CartridgeRuntime:
             curr_pos = enc.input_ids.shape[1]
         else:
             prefix_text = tok.apply_chat_template(
-                [{"role": "user", "content": user_message}],
+                messages,
                 tokenize=False,
                 add_generation_prompt=False,
             )
@@ -594,7 +600,7 @@ class CartridgeRuntime:
 
     def generate(
         self,
-        user_message: str,
+        user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
     ) -> str:
