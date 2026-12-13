@@ -532,7 +532,9 @@ class CartridgeRuntime:
             self._prefix_kv = layers
         cache = DynamicCache()
         for l, (k, v) in enumerate(self._prefix_kv):
-            cache.update(k.clone(), v.clone(), l)
+            # No explicit clone: DynamicLayer.update torch.cat's even the first entry (transformers 5.x), so the
+            # cache already owns a copy and decoding can never write into the kept tensors (test pins this).
+            cache.update(k, v, l)
         return cache
 
     _MARK = "kvc-cartridge"
@@ -559,17 +561,19 @@ class CartridgeRuntime:
         user_message: Union[str, List[Dict[str, str]]],
         max_new_tokens: int = 512,
         temperature: float = 0.0,
-        layout: str = "suffix",
+        layout: str = "prefix",
     ) -> Generator[str, None, None]:
         """Streams autoregressive tokens from the model with active cartridges mounted.
 
         `user_message` is one user turn, or a full chat `messages` list (system/user/assistant turns).
-        layout="suffix" (v0.2): cartridges are spliced after the last turn, right before the assistant generation
-        prompt (prompt pass -> deferred-RoPE splice -> closing-token pass).
-        layout="prefix" (v0.3): cartridges sit in the system-message slot, after the fixed head tokens
+        layout="prefix" (default since v0.3; EXP-v0.3-01: same adherence as suffix, ~2x lower TTFT): cartridges sit
+        in the system-message slot, after the fixed head tokens
         ("<|im_start|>system\\n"); head KV and rotated cartridge keys are computed once, and the rest of the chat runs
         in ONE forward pass.
-        layout="prefix0": cartridges at positions [0, L) before the whole chat (no attention-sink token; ablation).
+        layout="suffix" (v0.2, opt-in): cartridges are spliced after the last turn, right before the assistant
+        generation prompt (prompt pass -> deferred-RoPE splice -> closing-token pass).
+        layout="prefix0": cartridges at positions [0, L) before the whole chat (no attention-sink token; ablation:
+        collapses on Qwen2.5 1.5B/14B).
         """
         if layout not in ("suffix", "prefix", "prefix0"):
             raise ValueError(f"layout must be 'suffix', 'prefix' or 'prefix0', got {layout!r}")
@@ -689,4 +693,4 @@ class CartridgeRuntime:
         temperature: float = 0.0,
     ) -> str:
         """Executes synchronous text generation with mounted cartridges."""
-        return "".join(self.generate_stream(user_message, max_new_tokens, temperature))  # suffix layout
+        return "".join(self.generate_stream(user_message, max_new_tokens, temperature))  # default (prefix) layout

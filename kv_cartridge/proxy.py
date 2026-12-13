@@ -101,7 +101,7 @@ class Operator:
                  runtime=None, compiler=None, upstream: Optional[httpx.AsyncClient] = None,
                  local_name: str = "local", signing_key=None, vram_cache_size: int = 16,
                  distiller_mode: str = "llm", promotion_mode: str = "manual", debug_timing: bool = False,
-                 layout: str = "suffix"):
+                 layout: str = "prefix"):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "curation.db"
@@ -378,9 +378,9 @@ def main(argv: Optional[List[str]] = None) -> None:
                     help="manual: stage for operator approval; auto: promote + compact during consolidation")
     ap.add_argument("--distiller-mode", choices=("llm", "keyword"), default="llm")
     ap.add_argument("--debug-timing", action="store_true", help="add an X-KV-Timing header (ms per segment)")
-    ap.add_argument("--layout", choices=("suffix", "prefix", "prefix0"), default="suffix",
-                    help="where cartridges sit: suffix (v0.2, after the last turn, 2 passes), prefix (system-message "
-                         "slot, 1 pass) or prefix0 (position 0, ablation); per request: X-KV-Layout header")
+    ap.add_argument("--layout", choices=("prefix", "suffix", "prefix0"), default="prefix",
+                    help="where cartridges sit: prefix (default; system-message slot, 1 pass), suffix (v0.2, after "
+                         "the last turn, 2 passes) or prefix0 (position 0, ablation); per request: X-KV-Layout header")
     ap.add_argument("--disable-mmap", action="store_true",
                     help="read weight shards into RAM instead of mmap (uses host RAM ~= model size)")
     args = ap.parse_args(argv)

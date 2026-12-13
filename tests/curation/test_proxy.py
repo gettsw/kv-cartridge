@@ -266,9 +266,9 @@ def test_layout_header_routes_and_validates(setup, compiler):
     op, client, _, runtime = setup
     _promote(op, compiler, "global", "always answer in English")
     body = {"model": "cartridge:local", "messages": [{"role": "user", "content": "hi"}]}
-    assert client.post("/v1/chat/completions", json=body).headers["x-kv-layout"] == "suffix"  # default
-    r = client.post("/v1/chat/completions", json=body, headers={"X-KV-Layout": "prefix"})
-    assert r.status_code == 200 and r.headers["x-kv-layout"] == "prefix" and runtime.layouts == ["suffix", "prefix"]
+    assert client.post("/v1/chat/completions", json=body).headers["x-kv-layout"] == "prefix"  # default since v0.3
+    r = client.post("/v1/chat/completions", json=body, headers={"X-KV-Layout": "suffix"})
+    assert r.status_code == 200 and r.headers["x-kv-layout"] == "suffix" and runtime.layouts == ["prefix", "suffix"]
     assert client.post("/v1/chat/completions", json=body, headers={"X-KV-Layout": "prefix0"}).status_code == 200
     assert client.post("/v1/chat/completions", json=body, headers={"X-KV-Layout": "middle"}).status_code == 400
 
