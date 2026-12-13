@@ -21,6 +21,7 @@ from typing import Iterator, List, Optional, Union
 from kv_cartridge.curation.schemas import (
     CartridgeRecord,
     CartridgeState,
+    EpisodicTurn,
     ModelGeometry,
     RuleStatus,
     StagingRule,
@@ -38,13 +39,14 @@ CREATE TABLE IF NOT EXISTS staging_rules (
     id TEXT PRIMARY KEY,
     scope TEXT NOT NULL,
     canonical_text TEXT NOT NULL,
-    text_hash TEXT NOT NULL UNIQUE,
+    text_hash TEXT NOT NULL,
     recurrence_count INTEGER NOT NULL DEFAULT 1,
     explicit_approval BOOLEAN NOT NULL DEFAULT 0,
     first_seen_ts REAL NOT NULL,
     last_seen_ts REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING'
-        CHECK (status IN ('PENDING','PROMOTED','REJECTED','EXPIRED'))
+        CHECK (status IN ('PENDING','PROMOTED','REJECTED','EXPIRED')),
+    UNIQUE (scope, text_hash)
 );
 CREATE TABLE IF NOT EXISTS cartridge_manifest (
     id TEXT PRIMARY KEY,
@@ -78,6 +80,16 @@ CREATE TABLE IF NOT EXISTS attention_telemetry (
     peak_head_idx INTEGER NOT NULL,
     decoding_steps INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS episodic_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL,
+    session_id TEXT,
+    user_text TEXT NOT NULL,
+    assistant_text TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    consolidated_at REAL DEFAULT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_episodic_unconsolidated ON episodic_turns(scope, consolidated_at);
 """
 
 _RECORD_FIELDS = [f.name for f in fields(CartridgeRecord)]
@@ -99,8 +111,27 @@ class CurationStore:
         self.conn = sqlite3.connect(self.db_path, isolation_level=None)  # explicit BEGIN/COMMIT only
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
+        # WAL: the hot-path manifest read never waits on a background turn-log or consolidation write.
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self.migrate_v1_to_v2()
         self.conn.executescript(SCHEMA)
         self._depth = 0
+
+    def migrate_v1_to_v2(self) -> None:
+        """One-time: rebuild pre-0.2 staging_rules (UNIQUE(text_hash)) as UNIQUE(scope, text_hash). Rows kept."""
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='staging_rules'").fetchone()
+        if row is None or "UNIQUE (scope, text_hash)" in row[0]:
+            return
+        try:
+            self.conn.executescript("BEGIN IMMEDIATE; ALTER TABLE staging_rules RENAME TO staging_rules_old;"
+                                    + SCHEMA.split("CREATE TABLE IF NOT EXISTS cartridge_manifest")[0]
+                                    + "INSERT INTO staging_rules SELECT * FROM staging_rules_old;"
+                                      " DROP TABLE staging_rules_old; COMMIT;")
+        except BaseException:
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")  # old table is untouched on any failure
+            raise
 
     def close(self) -> None:
         self.conn.close()
@@ -129,17 +160,17 @@ class CurationStore:
     # ---- L1 staging ---------------------------------------------------------
     def upsert_staging_rule(self, scope: str, canonical_text: str, explicit_approval: bool = False,
                             now: Optional[float] = None) -> StagingRule:
-        """Insert a PENDING rule, or bump recurrence_count/last_seen_ts if its text_hash exists.
+        """Insert a PENDING rule, or bump recurrence_count/last_seen_ts if (scope, text_hash) exists.
 
-        ponytail: text_hash is globally UNIQUE (per spec), so the same rule seen in two scopes stays in
-        the scope where it was first seen.
+        Each scope learns a rule independently: the same text in two scopes is two rows.
         """
         validate_scope(scope)
         canonical_text = canonicalize(canonical_text)
         h = text_hash(canonical_text)
         now = time.time() if now is None else now
         with self.transaction() as c:
-            row = c.execute("SELECT id, scope, status FROM staging_rules WHERE text_hash=?", (h,)).fetchone()
+            row = c.execute("SELECT id, scope, status FROM staging_rules WHERE scope=? AND text_hash=?",
+                            (scope, h)).fetchone()
             if row is not None and row["status"] in ("PROMOTED", "EXPIRED") and not self._is_live(row["scope"], h):
                 # Its cartridge was superseded/evicted: the rule must earn promotion again from scratch.
                 c.execute("UPDATE staging_rules SET status='PENDING', recurrence_count=1, last_seen_ts=?,"
@@ -185,6 +216,38 @@ class CurationStore:
     def set_rule_status(self, rule_id: str, status: RuleStatus) -> None:
         with self.transaction() as c:
             c.execute("UPDATE staging_rules SET status=? WHERE id=?", (RuleStatus(status).value, rule_id))
+
+    def approve_rule(self, rule_id: str) -> None:
+        """Operator approval: lets a PENDING rule pass admission's persistence gate without recurrence."""
+        with self.transaction() as c:
+            c.execute("UPDATE staging_rules SET explicit_approval=1 WHERE id=?", (rule_id,))
+
+    # ---- L3 episodic turns --------------------------------------------------
+    def log_turn(self, scope: str, user_text: str, assistant_text: str, session_id: Optional[str] = None,
+                 now: Optional[float] = None) -> int:
+        validate_scope(scope)
+        with self.transaction() as c:
+            return c.execute(
+                "INSERT INTO episodic_turns (scope, session_id, user_text, assistant_text, created_at)"
+                " VALUES (?,?,?,?,?)", (scope, session_id, user_text, assistant_text,
+                                        time.time() if now is None else now)).lastrowid
+
+    def get_unconsolidated_turns(self, scope: str, limit: int = 100) -> List[EpisodicTurn]:
+        rows = self.conn.execute("SELECT * FROM episodic_turns WHERE scope=? AND consolidated_at IS NULL"
+                                 " ORDER BY id LIMIT ?", (scope, limit))
+        return [EpisodicTurn(**dict(r)) for r in rows]
+
+    def mark_turns_consolidated(self, turn_ids: List[int], timestamp: float) -> None:
+        with self.transaction() as c:
+            c.executemany("UPDATE episodic_turns SET consolidated_at=? WHERE id=?",
+                          [(timestamp, i) for i in turn_ids])
+
+    def list_scopes_with_pending_turns(self, min_turns: int, idle_before_ts: float) -> List[str]:
+        """Scopes with >= min_turns unconsolidated turns whose newest turn is older than idle_before_ts."""
+        rows = self.conn.execute(
+            "SELECT scope FROM episodic_turns WHERE consolidated_at IS NULL GROUP BY scope"
+            " HAVING count(*) >= ? AND max(created_at) < ? ORDER BY scope", (min_turns, idle_before_ts))
+        return [r["scope"] for r in rows]
 
     # ---- L2 manifest --------------------------------------------------------
     def insert_cartridge(self, rec: CartridgeRecord) -> None:

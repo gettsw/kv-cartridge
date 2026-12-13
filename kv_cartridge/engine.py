@@ -205,8 +205,9 @@ class KVCartridge:
                     f"SHA-256 integrity mismatch for {filepath}. Expected {header['sha256']}, got {actual_sha}."
                 )
 
-            k_raw = [k.to(device) for k in k_cpu]
-            v_slice = [v.to(device) for v in v_cpu]
+            # copy=True: on CPU a plain .to() keeps the mmap alive, which locks the file on Windows.
+            k_raw = [k.to(device, copy=True) for k in k_cpu]
+            v_slice = [v.to(device, copy=True) for v in v_cpu]
 
         metadata = CartridgeMetadata(
             name=header["name"],

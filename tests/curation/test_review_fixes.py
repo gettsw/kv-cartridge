@@ -18,8 +18,7 @@ def _promote(store, adm, compiler, text, key, scope="project:x"):
 
 def test_failed_commit_rolls_back_and_store_stays_usable(store, tmp_path):
     other = sqlite3.connect(tmp_path / "curation.db", isolation_level=None)
-    other.execute("BEGIN")
-    other.execute("SELECT * FROM staging_rules").fetchall()  # SHARED lock blocks our COMMIT
+    other.execute("BEGIN IMMEDIATE")  # under WAL readers never block writers; a competing writer still does
     store.conn.execute("PRAGMA busy_timeout=0")
     with pytest.raises(sqlite3.OperationalError):
         store.upsert_staging_rule("global", "always use tabs")

@@ -34,6 +34,10 @@ class FakeRuntime:
 
     def __init__(self, model):
         self.model, self.device, self.mounted, self.seen = model, "cpu", [], []
+        self.distill_reply = '{"rules": []}'
+
+    def generate(self, messages, max_new_tokens=512):  # the consolidator's LLM distiller
+        return self.distill_reply
 
     def mount_multiple(self, carts):
         self.mounted = list(carts)
@@ -53,7 +57,7 @@ def setup(tmp_path, compiler, signing_key):
     up = Upstream()
     runtime = FakeRuntime(compiler.model)
     op = Operator(tmp_path / "kvop", "global", runtime=runtime, compiler=compiler, upstream=up.client,
-                  signing_key=signing_key)
+                  signing_key=signing_key, distiller_mode="keyword")
     return op, TestClient(create_app(op)), up, runtime
 
 
@@ -92,14 +96,91 @@ def test_text_mode_stream_passthrough(setup):
     assert r.status_code == 200 and r.content == SSE
 
 
-def test_background_learning_promotes_after_recurrence(setup):
+TABS = {"model": "llama3", "messages": [{"role": "user", "content": "From now on, always use tabs."}]}
+
+
+def test_chat_logs_turns_without_inline_promotion(setup):
+    op, client, _, _ = setup
+    for _ in range(3):  # TestClient runs the background logger after each response
+        client.post("/v1/chat/completions", json=TABS)
+    turns = op.store.get_unconsolidated_turns("global")
+    assert [t.user_text for t in turns] == ["From now on, always use tabs."] * 3 and turns[0].assistant_text == "ok"
+    assert op.store.list_staging_rules() == [] and op.store.mount_manifest("global") == []
+    assert "global" in op.last_activity_ts
+
+
+def test_manual_consolidation_stages_then_approve_compacts(setup):
     op, client, up, _ = setup
-    turn = {"model": "llama3", "messages": [{"role": "user", "content": "From now on, always use tabs."}]}
-    for _ in range(3):  # min_recurrence = 3; TestClient runs the background task after each response
-        client.post("/v1/chat/completions", json=turn)
-    assert [r.source_text for r in op.store.mount_manifest("global")] == ["always use tabs"]
+    for content in ("From now on, always use tabs.", "Never use print. Always use tabs."):
+        for _ in range(3):
+            client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": content}]})
+    r = client.post("/v1/operator/consolidate", json={"scope": "global"}).json()
+    assert r["scopes_processed"] == ["global"] and r["rules_staged"] == 2 and r["rules_promoted"] == 0
+    assert op.store.get_unconsolidated_turns("global") == []  # checkpointed
+    staged = client.get("/v1/operator/staging", params={"scope": "global"}).json()["rules"]
+    ids = {x["text"].lower(): x["id"] for x in staged}
+    assert set(ids) == {"always use tabs", "never use print"}
+    for rid in ids.values():
+        assert client.post(f"/v1/operator/staging/{rid}/approve").status_code == 200
+    [rec] = op.store.mount_manifest("global")  # one compacted cartridge
+    assert sorted(rec.source_text.lower().splitlines()) == ["always use tabs", "never use print"]
+    carts = client.get("/v1/operator/cartridges").json()["cartridges"]
+    assert [c["state"] for c in carts].count("ACTIVE") == 1 and all(c["signed"] for c in carts)
     client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "hi"}]})
-    assert "always use tabs" in up.payloads[-1]["messages"][0]["content"]
+    assert "use tabs" in up.payloads[-1]["messages"][0]["content"].lower()
+
+
+def test_reject_blocks_restaging(setup):
+    op, client, _, _ = setup
+    client.post("/v1/chat/completions", json=TABS)
+    client.post("/v1/operator/consolidate", json={"scope": "global"})
+    [rule] = client.get("/v1/operator/staging").json()["rules"]
+    assert client.post(f"/v1/operator/staging/{rule['id']}/reject").json()["status"] == "REJECTED"
+    client.post("/v1/chat/completions", json=TABS)
+    client.post("/v1/operator/consolidate", json={"scope": "global"})
+    assert client.get("/v1/operator/staging").json()["rules"] == []
+    assert client.post("/v1/operator/staging/nope/approve").status_code == 404
+
+
+def test_auto_mode_promotes_and_compacts(setup):
+    op, client, _, _ = setup
+    op.consolidator.promotion_mode = "auto"
+    turn = {"model": "llama3", "messages": [{"role": "user", "content": "Always use tabs. Never use print."}]}
+    for _ in range(2):
+        client.post("/v1/chat/completions", json=turn)
+    r = client.post("/v1/operator/consolidate", json={"scope": "global"}).json()
+    assert r["rules_promoted"] == 0  # keyword distiller keeps the recurrence gate (2 < 3)
+    client.post("/v1/chat/completions", json=turn)
+    r = client.post("/v1/operator/consolidate", json={}).json()  # no scope: every scope with pending turns
+    assert r["scopes_processed"] == ["global"] and r["rules_promoted"] == 2 and r["compacted"]
+    [rec] = op.store.mount_manifest("global")
+    assert sorted(rec.source_text.lower().splitlines()) == ["always use tabs", "never use print"]
+
+
+def test_llm_distiller_parses_fenced_json(setup):
+    op, client, _, runtime = setup
+    op.consolidator.distiller_mode, op.consolidator.promotion_mode = "llm", "auto"
+    runtime.distill_reply = '```json\n{"rules": ["Always answer in French.", 7, ""]}\n```'
+    client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "en français"}]})
+    r = client.post("/v1/operator/consolidate", json={"scope": "global"}).json()
+    assert r["rules_staged"] == 1 and r["rules_promoted"] == 1  # LLM-distilled rules skip recurrence in auto
+    runtime.distill_reply = "sorry, no JSON here"
+    client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "x"}]})
+    assert client.post("/v1/operator/consolidate", json={"scope": "global"}).json()["rules_staged"] == 0
+
+
+def test_consolidation_failure_leaves_turns_for_retry(setup, compiler):
+    op, client, _, _ = setup
+    op.consolidator.promotion_mode = "auto"
+    for _ in range(3):
+        client.post("/v1/chat/completions", json=TABS)
+    store_get = op.store.get_staging_rule
+    op.store.get_staging_rule = lambda rid: (_ for _ in ()).throw(RuntimeError("db hiccup"))
+    with pytest.raises(RuntimeError):
+        op.consolidate("global")
+    op.store.get_staging_rule = store_get
+    assert len(op.store.get_unconsolidated_turns("global")) == 3
+    assert op.consolidate("global")["rules_promoted"] == 1
 
 
 def test_cartridge_mode_splices_verified_cartridges(setup, compiler):
@@ -128,6 +209,49 @@ def test_tampered_artifact_fails_closed(setup, compiler):
     for model in ("llama3", "cartridge:local"):
         r = client.post("/v1/chat/completions", json={"model": model, "messages": [{"role": "user", "content": "hi"}]})
         assert r.status_code == 503 and "verification failed" in r.json()["detail"]
+
+
+def test_cache_hit_then_tamper_evicts_and_fails_closed(setup, compiler):
+    op, client, _, runtime = setup
+    _promote(op, compiler, "global", "always answer in English")
+    body = {"model": "cartridge:local", "messages": [{"role": "user", "content": "hi"}]}
+    for _ in range(2):
+        assert client.post("/v1/chat/completions", json=body).status_code == 200
+    assert op.vram_cache.misses == 1 and len(op.vram_cache) == 1  # deserialized once, second request hit
+    path = op.store.mount_manifest("global")[0].artifact_path
+    original = open(path, "rb").read()
+    data = bytearray(original)
+    data[len(data) // 2] ^= 0x01
+    open(path, "wb").write(bytes(data))
+    n_gen = len(runtime.seen)
+    r = client.post("/v1/chat/completions", json=body)
+    assert r.status_code == 503 and "payload_sha256 mismatch" in r.json()["detail"]
+    assert len(op.vram_cache) == 0 and len(runtime.seen) == n_gen  # evicted, nothing generated
+    open(path, "wb").write(original)
+    assert client.post("/v1/chat/completions", json=body).status_code == 200 and op.vram_cache.misses == 2
+
+
+def test_cache_lru_and_scope_invalidation(setup, compiler):
+    op, client, _, _ = setup
+    op.vram_cache.max_entries = 1
+    _promote(op, compiler, "project:a", "always answer in English")
+    _promote(op, compiler, "project:b", "never use print")
+    for scope in ("project:a", "project:b"):
+        client.post("/v1/chat/completions", headers={"X-KV-Scope": scope},
+                    json={"model": "cartridge:local", "messages": [{"role": "user", "content": "hi"}]})
+    assert len(op.vram_cache) == 1  # LRU evicted project:a's cartridge
+    op.vram_cache.invalidate_scope("project:b")
+    assert len(op.vram_cache) == 0
+
+
+def test_debug_timing_header(setup, compiler):
+    op, client, _, _ = setup
+    op.debug_timing = True
+    _promote(op, compiler, "global", "always answer in English")
+    r = client.post("/v1/chat/completions", json={"model": "cartridge:local",
+                                                  "messages": [{"role": "user", "content": "hi"}]})
+    keys = {kv.split("=")[0] for kv in r.headers["x-kv-timing"].split(",")}
+    assert keys == {"db_lookup_ms", "verify_ms", "load_h2d_ms", "forward_ms"}
 
 
 def test_bad_scope_and_models(setup):

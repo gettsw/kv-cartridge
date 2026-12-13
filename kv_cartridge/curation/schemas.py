@@ -183,3 +183,15 @@ class CompactionResult:
     archived_ids: List[str] = field(default_factory=list)
     seq_len_before: int = 0
     seq_len_after: int = 0
+
+
+@dataclass
+class EpisodicTurn:
+    """L3: one logged chat turn, raw material for the consolidation worker."""
+    id: int
+    scope: str
+    session_id: Optional[str]
+    user_text: str
+    assistant_text: str
+    created_at: float
+    consolidated_at: Optional[float] = None

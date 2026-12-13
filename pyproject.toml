@@ -1,10 +1,10 @@
-[build-system]
+﻿[build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "kv-cartridge"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn AGENTS.md and SKILL.md into compiled binary tensor files (.safetensors) for LLMs: zero prompt tokens, 15-microsecond mounting, and dynamic skill hot-swapping."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -39,7 +39,7 @@ classifiers = [
 ]
 dependencies = [
     "torch>=2.2.0",
-    "transformers>=4.40.0",
+    "transformers>=5.0",  # DynamicCache.layers API used by the splice
     "safetensors>=0.4.0",
 ]
 

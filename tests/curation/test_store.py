@@ -1,8 +1,8 @@
-"""Foundation checks: staging upsert, scope isolation, artifact build/verify/commit, rollback."""
+﻿"""Foundation checks: staging upsert, scope isolation, artifact build/verify/commit, rollback."""
 
 import pytest
 
-from kv_cartridge.curation.schemas import CartridgeRecord, CartridgeState, sha256_text
+from kv_cartridge.curation.schemas import CartridgeRecord, CartridgeState, sha256_text, text_hash
 from kv_cartridge.curation.store import (
     ArtifactVerificationError, build_artifact, commit_artifact, verify_record,
 )
@@ -73,3 +73,28 @@ def test_transaction_rolls_back(store):
             raise RuntimeError
     assert store.list_staging_rules() == []
     assert CartridgeState("ACTIVE") is CartridgeState.ACTIVE
+
+
+def test_same_rule_learned_independently_per_scope(store):
+    a = store.upsert_staging_rule("project:a", "Always use strict type hints.", now=1.0)
+    b = store.upsert_staging_rule("project:b", "Always use strict type hints.", now=2.0)
+    assert a.id != b.id and (a.scope, b.scope) == ("project:a", "project:b") and b.recurrence_count == 1
+
+
+def test_migrates_old_global_unique_schema(tmp_path):
+    import sqlite3
+
+    from kv_cartridge.curation.store import CurationStore
+
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as c:  # pre-0.2 layout: UNIQUE(text_hash)
+        c.execute("CREATE TABLE staging_rules (id TEXT PRIMARY KEY, scope TEXT NOT NULL, canonical_text TEXT NOT NULL,"
+                  " text_hash TEXT NOT NULL UNIQUE, recurrence_count INTEGER NOT NULL DEFAULT 1, explicit_approval"
+                  " BOOLEAN NOT NULL DEFAULT 0, first_seen_ts REAL NOT NULL, last_seen_ts REAL NOT NULL, status TEXT"
+                  " NOT NULL DEFAULT 'PENDING')")
+        c.execute("INSERT INTO staging_rules VALUES ('r1','project:a','Always use tabs',?,3,0,1,1,'PROMOTED')",
+                  (text_hash("Always use tabs"),))
+    store = CurationStore(db)
+    assert store.get_staging_rule("r1").recurrence_count == 3
+    store.upsert_staging_rule("project:b", "Always use tabs", now=2.0)  # would violate the old constraint
+    assert CurationStore(db).get_staging_rule("r1").status.value == "PROMOTED"  # re-open is a no-op
