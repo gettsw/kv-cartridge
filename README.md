@@ -195,7 +195,7 @@ python -m kv_cartridge.proxy --data-dir ./kvop --local-model Qwen/Qwen2.5-1.5B-I
 - **Learning off the hot path:** chats are logged; when a scope goes idle the local model distills its standing rules into a staging queue for approval (or `--promotion-mode auto`), and each scope is compacted into one Ed25519-signed cartridge.
 - **Fail-closed:** every request re-hashes the cartridge on disk before using the cached VRAM copy; one flipped byte returns HTTP 503 with nothing generated.
 - **Eval:** 4-gate results on Qwen2.5-1.5B / RTX 4070, including where cartridges lose on time-to-first-token, are in [`kvop_eval3/eval_report_split.md`](kvop_eval3/eval_report_split.md); harness in [`benchmarks/`](benchmarks/).
-- **Docker:** `docker compose up --build` (NVIDIA Container Toolkit). CI only checks that the image builds; the container has not yet been run on a GPU.
+- **Docker:** `docker compose up --build` (NVIDIA Container Toolkit). CI checks that the image builds; [`benchmarks/docker_gpu_smoke.sh`](benchmarks/docker_gpu_smoke.sh) passed on an RTX 4070 (WSL2): CUDA in the container, teach → consolidate → approve → signed cartridge, cartridge-mode chat, 1-byte tamper on the volume → 503, restore → 200.
 
 ---
 

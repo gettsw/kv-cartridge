@@ -37,6 +37,7 @@ class FakeRuntime:
         self.distill_reply = '{"rules": []}'
 
     def generate(self, messages, max_new_tokens=512):  # the consolidator's LLM distiller
+        self.distill_calls = getattr(self, "distill_calls", 0) + 1
         return self.distill_reply
 
     def mount_multiple(self, carts):
@@ -164,6 +165,12 @@ def test_llm_distiller_parses_fenced_json(setup):
     client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "en français"}]})
     r = client.post("/v1/operator/consolidate", json={"scope": "global"}).json()
     assert r["rules_staged"] == 1 and r["rules_promoted"] == 1  # LLM-distilled rules skip recurrence in auto
+    runtime.distill_calls = 0
+    for _ in range(3):  # the same instruction in 3 turns: distilled one turn at a time, staged once
+        client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "fr"}]})
+    runtime.distill_reply = '{"rules": ["Always cite sources."]}'
+    r = client.post("/v1/operator/consolidate", json={"scope": "global"}).json()
+    assert runtime.distill_calls == 3 and r["rules_staged"] == 1
     runtime.distill_reply = "sorry, no JSON here"
     client.post("/v1/chat/completions", json={"model": "llama3", "messages": [{"role": "user", "content": "x"}]})
     assert client.post("/v1/operator/consolidate", json={"scope": "global"}).json()["rules_staged"] == 0

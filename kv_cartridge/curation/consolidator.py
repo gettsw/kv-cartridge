@@ -66,10 +66,15 @@ class Consolidator:
         """Stage candidates into L1; return the staged rule ids."""
         store, auto = self.op.store, self.promotion_mode == "auto"
         if self.distiller_mode == "llm" and self.op.runtime is not None:
-            with self.op.model_lock:
-                self.op.runtime.dismount()
-                raw = self.op.runtime.generate(distill_messages(turns), max_new_tokens=256)
-            rules = parse_rules(raw)
+            # One call per turn: Qwen2.5-1.5B returned {"rules": []} for the same instruction repeated across
+            # 3 messages, yet extracted it from any single one (docker smoke test 2026-12-13). The lock is
+            # released between turns so live chat can interleave with a long consolidation.
+            rules = []
+            for t in turns:
+                with self.op.model_lock:
+                    self.op.runtime.dismount()
+                    raw = self.op.runtime.generate(distill_messages([t]), max_new_tokens=256)
+                rules += parse_rules(raw)
             log.info("distilled %d rule(s) for %s from %d turn(s)", len(rules), scope, len(turns))
             # The distiller already judged these durable, so in auto mode they skip the recurrence gate.
             return list(dict.fromkeys(store.upsert_staging_rule(scope, r, explicit_approval=auto).id for r in rules))
