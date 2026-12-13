@@ -126,3 +126,6 @@ def test_prefix_cache_kept_tensors_survive_decoding():
     again = rt.prefix_cache()  # same mounted set: rotated tensors reused (not recomputed), handed out as clones
     assert again is not first and rt._prefix_kv[0][0].data_ptr() == ptr
     assert again.layers[0].keys.data_ptr() != ptr and again.layers[0].keys.shape[2] == 4
+    rt.prefix_cache(torch.tensor([[1, 2]]))  # another head (prefix vs prefix0) must not evict the first one
+    rt.prefix_cache()
+    assert rt._prefix_kv[0][0].data_ptr() == ptr  # alternating layouts reuse, as in the A/B profiler

@@ -508,8 +508,12 @@ class CartridgeRuntime:
         """
         carts = list(self.active_cartridges)
         head = tuple(head_ids[0].tolist()) if head_ids is not None else ()
-        sig = ([id(c) for c in carts], head)
-        if sig != getattr(self, "_prefix_sig", None):
+        sig = (tuple(id(c) for c in carts), head)
+        kept = self.__dict__.setdefault("_prefix_kept", {})  # sig -> (layers, carts); small LRU
+        if sig in kept:
+            self._prefix_kv = kept[sig][0]
+            kept[sig] = kept.pop(sig)  # most recently used last
+        else:
             dt = getattr(self.model, "dtype", None)
             head_kv = self.model(input_ids=head_ids.to(self.device), use_cache=True).past_key_values if head else None
             layers = []
@@ -522,7 +526,10 @@ class CartridgeRuntime:
                     vs.append(c.v_slice[l].to(device=self.device, dtype=dt))
                     offset += c.metadata.virtual_token_length
                 layers.append((torch.cat(ks, dim=2), torch.cat(vs, dim=2)))
-            self._prefix_sig, self._prefix_kv, self._prefix_src = sig, layers, carts
+            kept[sig] = (layers, carts)  # carts kept alive so their ids cannot be reused while cached
+            while len(kept) > 8:  # shortcut: fixed size; size by VRAM if many scopes share one proxy
+                kept.pop(next(iter(kept)))
+            self._prefix_kv = layers
         cache = DynamicCache()
         for l, (k, v) in enumerate(self._prefix_kv):
             cache.update(k.clone(), v.clone(), l)
