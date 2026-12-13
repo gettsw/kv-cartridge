@@ -26,14 +26,25 @@ VENV="$HOME/exp7-env"   # torch 2.11 + transformers 5.24.1 (Exp 7/8 env); proxy 
 source "$VENV/bin/activate"
 pip install -q --upgrade pip
 pip install -q torch==2.11.0 transformers==5.24.1 accelerate safetensors \
-    "cryptography>=42" "fastapi>=0.110" "uvicorn>=0.29" "httpx>=0.27"
+    "cryptography>=42" "fastapi>=0.110" "uvicorn>=0.29" "httpx>=0.27" pytest pysqlite3-binary
+# JARVIS python 3.11 is built without _sqlite3 (the curation store needs it): alias sqlite3 -> pysqlite3 at startup
+cat > "$(python -c 'import site; print(site.getsitepackages()[0])')/sitecustomize.py" <<'EOF'
+import sys
+try:
+    import _sqlite3  # noqa: F401
+except ImportError:
+    import pysqlite3, pysqlite3.dbapi2
+    sys.modules["sqlite3"], sys.modules["sqlite3.dbapi2"] = pysqlite3, pysqlite3.dbapi2
+EOF
+python -c "import sqlite3; c = sqlite3.connect(':memory:'); print('sqlite', sqlite3.sqlite_version, c.execute('PRAGMA journal_mode=WAL').fetchone())"
 
 MODELS="${MODELS:-Qwen/Qwen2.5-7B-Instruct Qwen/Qwen2.5-14B-Instruct Qwen/Qwen2.5-32B-Instruct}"
 PORT=$(( ${PORT_BASE:-8000} + ${SLURM_JOB_ID:-0} % 1000 ))   # shared nodes: never a fixed port
 API="http://127.0.0.1:${PORT}/v1"
 echo "Node: $(hostname) | GPU: $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader) | port ${PORT}"
 echo "Commit: $(cat COMMIT.txt 2>/dev/null || echo unknown)"
-python -m pytest tests -q -p no:cacheprovider 2>&1 | tail -1   # CPU suite on the cluster's stack
+# CPU suite on the cluster's stack; a failure is logged but must not waste the GPU allocation
+python -m pytest tests -q -p no:cacheprovider > pytest.log 2>&1 && tail -1 pytest.log || { echo "TESTS FAILED:"; tail -5 pytest.log; }
 
 PROXY_PID=""
 start_proxy() {  # $1 data dir, $2 model, rest = extra proxy flags
