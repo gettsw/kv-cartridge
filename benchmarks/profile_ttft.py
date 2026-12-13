@@ -32,7 +32,7 @@ def main() -> None:
     ap.add_argument("--scope", required=True)
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     ap.add_argument("--reps", type=int, default=20)
-    ap.add_argument("--disable-mmap", action="store_true", help="read shards into RAM (30B+ on GPFS)")
+    ap.add_argument("--disable-mmap", action="store_true", help="read shards into RAM instead of mmap")
     a = ap.parse_args()
 
     import torch

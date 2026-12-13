@@ -365,7 +365,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     ap.add_argument("--distiller-mode", choices=("llm", "keyword"), default="llm")
     ap.add_argument("--debug-timing", action="store_true", help="add an X-KV-Timing header (ms per segment)")
     ap.add_argument("--disable-mmap", action="store_true",
-                    help="read weight shards into RAM instead of mmap (needed for 30B+ on GPFS, e.g. JARVIS)")
+                    help="read weight shards into RAM instead of mmap (uses host RAM ~= model size)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.debug_timing else logging.INFO)
 

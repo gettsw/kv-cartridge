@@ -46,15 +46,16 @@ echo "Commit: $(cat COMMIT.txt 2>/dev/null || echo unknown)"
 # CPU suite on the cluster's stack; a failure is logged but must not waste the GPU allocation
 python -m pytest tests -q -p no:cacheprovider > pytest.log 2>&1 && tail -1 pytest.log || { echo "TESTS FAILED:"; tail -5 pytest.log; }
 
-# Weights are read into RAM, not mmapped: transformers keeps every shard mapped until the model is built, and on
-# JARVIS's GPFS that failed for 32B ("unable to mmap ... Cannot allocate memory" on the 17th shard, ~59 GB mapped)
-# on nodes with 1.5 TB RAM and no commit/ulimit pressure. Costs host RAM ~= model size (fits --mem=200G).
-echo "mem: overcommit=$(cat /proc/sys/vm/overcommit_memory) MemTotal=$(grep MemTotal /proc/meminfo | tr -s ' ' | cut -d' ' -f2)kB"
+# JARVIS limits.conf sets "* hard data 65000000" (~62 GB RLIMIT_DATA) and Slurm propagates login limits into jobs.
+# Private (copy-on-write) shard mmaps and heap both count, so 32B (~65 GB) failed with ENOMEM whichever way it was
+# loaded. Submit with  sbatch --propagate=NONE  and lift the soft limit here; the log shows what the job really has.
+ulimit -d unlimited 2>/dev/null || true
+echo "mem: RLIMIT_DATA=$(ulimit -d)KB (hard $(ulimit -Hd)) MemTotal=$(grep MemTotal /proc/meminfo | tr -s ' ' | cut -d' ' -f2)kB"
 
 PROXY_PID=""
 start_proxy() {  # $1 data dir, rest = extra proxy flags; model is $M
     local dir="$1"; shift
-    python -m kv_cartridge.proxy --data-dir "$dir" --local-model "$M" --device cuda --port "$PORT" --disable-mmap "$@" \
+    python -m kv_cartridge.proxy --data-dir "$dir" --local-model "$M" --device cuda --port "$PORT" "$@" \
         > "$dir.proxy.log" 2>&1 &
     PROXY_PID=$!
     for _ in $(seq 1 720); do  # first start downloads the weights (32B ~ 65 GB)
@@ -90,7 +91,7 @@ for M in $MODELS; do
         touch "$OUT/smoke.done"
     fi
     if [ ! -f "$OUT/profile.done" ]; then
-        python benchmarks/profile_ttft.py --data-dir "$OUT/eval" --scope domain:eval-k15 --model "$M" --disable-mmap \
+        python benchmarks/profile_ttft.py --data-dir "$OUT/eval" --scope domain:eval-k15 --model "$M" \
             > "$OUT/profile_k15.md" 2> "$OUT/profile.err"
         touch "$OUT/profile.done"
     fi
