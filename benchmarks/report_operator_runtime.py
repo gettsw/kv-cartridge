@@ -76,8 +76,9 @@ def gate3(rs: list) -> list:
             "| cross_scope_bleed | bullets | json_strict | json_fences_stripped |", "|---|---|---|---|",
             f"| {frac(bleed, len(js) + len(bl))} | {frac(sum(map(ev.is_bullets, bl)), len(bl))} | "
             f"{frac(strict, len(js))} | {frac(lenient, len(js))} |", "",
-            "Strict gate (per-scope >= 80% with json.loads on raw output): FAIL. Bleed gate (0%): "
-            f"{'PASS' if bleed == 0 else 'FAIL'}.", ""]
+            "Strict gate (per-scope >= 80% with json.loads on raw output): "
+            f"{'PASS' if min(strict / len(js), sum(map(ev.is_bullets, bl)) / len(bl)) >= 0.8 else 'FAIL'}. "
+            f"Bleed gate (0%): {'PASS' if bleed == 0 else 'FAIL'}.", ""]
 
 
 def gate4(rs: list) -> list:
