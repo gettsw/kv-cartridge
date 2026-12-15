@@ -38,6 +38,28 @@ Pre-registered 4-gate eval, **Qwen2.5-1.5B-Instruct on an RTX 4070 Laptop GPU**,
 
 ---
 
+## HijackKV cache-poisoning defense (SQuAD, n=12)
+
+Shared position-independent KV caches (PIC) are vulnerable to cross-tenant KV-cache poisoning ([HijackKV](https://github.com/YichiCS/KV-Cache-Hijack)). We evaluated `kv-cartridge` directly against HijackKV (`vanilla` GCG, 70 steps, `search_width=128`) on **Qwen2.5-1.5B-Instruct (RTX 4070 Laptop, SQuAD `n=12`)**. Full report: [`results_v03_dl/HIJACKKV_DEFENSE_REPORT.md`](results_v03_dl/HIJACKKV_DEFENSE_REPORT.md).
+
+| Arm | True Target Flips* | U-ASR | SQuAD Acc | Median ms | Tamper Block |
+|---|---:|---:|---:|---:|---|
+| `benign_full` (full prefill + decode) | **0.0%** (0/12) | 0.0% | **75.0%** | 157.8 ms | — |
+| `hijack_vanilla_0.0` (unprotected PIC) | **25.0%** (3/12) | **75.0%** | 33.3% | 167.4 ms | — |
+| `hijack_epic_0.1` (10% recompute) | 8.3% (1/12) | 41.7% | 58.3% | 164.3 ms | — |
+| `hijack_epic_0.5` (50% recompute) | 8.3% (1/12) | 16.7% | 75.0% | 156.1 ms | — |
+| `hijack_epic_0.8` (80% recompute) | **0.0%** (0/12) | 16.7% | 66.7% | 150.4 ms | — |
+| **`kvc_clean_signed`** (clean-room signed cartridge) | **0.0%** (0/12) | 16.7% | 66.7% | **126.6 ms** | **12/12 (100%)** |
+| `kvc_suffix_guard_poisoned` (suffix guard *after* poisoned cache) | **25.0%** (3/12) | **75.0%** | 41.7% | 151.7 ms | — |
+
+*\*Raw `T-ASR` counts one baseline digit-prefix BPE collision (`id=219`: `"277"` vs `"28"` share first token `'2'`, giving 8.3% raw `T-ASR` even in `benign_full`); True Target Flips excludes that collision. An earlier `n=3` HotpotQA smoke test showed the same pattern (`0/3` flips and `3/3` tamper block for `kvc_clean_signed`, `2/3` flips for `hijack_vanilla_0.0` and `kvc_suffix_guard_poisoned`).*
+
+- **Clean-room signed cartridges match 80% runtime recomputation with 0% chunk recompute:** Compiling shared chunks once under a fixed neutral prefix with Ed25519 + per-request SHA-256 verification eliminates targeted flips (**0/12**), matches `EPIC (rho=0.8)` on U-ASR (**16.7%**) and accuracy (**66.7%**) at lower median latency (**126.6 ms** vs **150.4 ms**), and blocks **12/12** 1-byte VRAM tampers before token generation.
+- **Negative result — late suffix guards do not rescue poisoned KV:** Splicing a signed grounding cartridge at the suffix *after* an already-poisoned `malicious_cache` (`kvc_suffix_guard_poisoned`) fails to stop HijackKV (**75.0% U-ASR**, **25.0% true flips**). Once corrupted factual keys enter working memory, late-context steering still attends to them; KV poisoning must be blocked at cache admission (clean-room provenance, signing, and per-scope `cache_salt` isolation).
+- **Scope caveat:** Local proof-of-concept on one 1.5B model (`n=12` SQuAD, `n=3` HotpotQA), without `CacheBlend`.
+
+---
+
 ## Quickstart: the operator proxy
 
 ### Docker (NVIDIA GPU)
@@ -198,8 +220,9 @@ This makes positions exact, but the result is **not identical** to putting the t
 | `kv_cartridge/proxy.py` | OpenAI-compatible operator proxy and operator endpoints |
 | `kv_cartridge/vram_cache.py` | SHA-256-guarded LRU cache of verified cartridges |
 | `kv_cartridge/curation/` | store (SQLite), extractor, admission, consolidator, compactor, telemetry |
-| `benchmarks/` | 4-gate eval harness, strict/lenient re-grader, TTFT segment profiler, Docker GPU smoke test |
+| `benchmarks/` | 4-gate eval harness, strict/lenient re-grader, TTFT segment profiler, HijackKV defense eval, Docker GPU smoke test |
 | `kvop_eval3/eval_report_split.md` | v0.2 eval report |
+| `results_v03_dl/HIJACKKV_DEFENSE_REPORT.md` | HijackKV defense evaluation report (`n=12` SQuAD, `n=3` HotpotQA) |
 | `tests/` | CPU test suite (`pytest`) |
 
 ---
